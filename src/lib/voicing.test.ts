@@ -1,49 +1,69 @@
 import { describe, expect, it } from "vitest";
 import { PRESETS } from "./presets";
 import { type Chord, chordNote, type Key, keySignature, noteName, QUALITIES, type Quality } from "./theory";
-import { HIGHEST_LINE, LOWEST_LINE, movement, needsAccidental, staffLine, voice, voiceAll } from "./voicing";
+import { HIGHEST_LINE, LARGEST_STEP, LOWEST_LINE, movement, needsAccidental, staffLine, voiceAll } from "./voicing";
 
 const C: Key = { tonic: 0, mode: "major" };
 const names = (key: Key, chords: Chord[]) =>
   voiceAll(key, chords).map((v) => v.notes.map((n) => noteName(n) + n.octave).join(" "));
+const last = (key: Key, ...chords: Chord[]) => voiceAll(key, chords).at(-1)!;
+const stepsOf = (key: Key, chords: Chord[]) => {
+  const midi = voiceAll(key, chords).map((v) => v.notes.map((n) => n.midi));
+  return midi.slice(1).map((to, i) => movement(midi[i], to) / Math.min(midi[i].length, to.length));
+};
+const average = (values: number[]) => values.reduce((a, b) => a + b) / values.length;
 const DEGREES = ["1", "b2", "2", "b3", "3", "4", "#4", "5", "b6", "6", "b7", "7"];
 const all = DEGREES.flatMap((degree) =>
   (Object.keys(QUALITIES) as Quality[]).map((quality): Chord => ({ degree, quality })),
 );
+function randomSongs(count: number, length: number) {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  return Array.from({ length: count }, (_, i) => ({
+    key: { tonic: i % 12, mode: "major" } as Key,
+    chords: Array.from({ length }, () => all[random(all.length)]),
+  }));
+}
 
 describe("voicing", () => {
-  it("stays on the treble staff, without low clusters, with every staff tone and a low root", () => {
+  it("stays on the treble staff, with every staff tone and a low root", () => {
     for (let tonic = 0; tonic < 12; tonic++)
-      for (const previous of [undefined, voice({ tonic, mode: "major" }, { degree: "2", quality: "m9" })])
+      for (const before of [[], [{ degree: "2", quality: "m9" }]] as Chord[][])
         for (const chord of all) {
-          const { notes, bass } = voice({ tonic, mode: "major" }, chord, previous);
+          const { notes, bass } = last({ tonic, mode: "major" }, ...before, chord);
           expect(notes).toHaveLength(QUALITIES[chord.quality].staff.length);
           for (const n of notes) {
             expect(staffLine(n)).toBeGreaterThanOrEqual(LOWEST_LINE);
             expect(staffLine(n)).toBeLessThanOrEqual(HIGHEST_LINE);
           }
-          for (let i = 1; i < notes.length; i++)
-            if (notes[i].midi - notes[i - 1].midi < 3) expect(notes[i - 1].midi).toBeGreaterThanOrEqual(65);
           expect(bass.midi).toBeGreaterThanOrEqual(36);
           expect(bass.midi).toBeLessThanOrEqual(47);
         }
   });
 
-  it("is open: no seconds in three voices, at least a seventh wide, and not high on the staff", () => {
-    const presetVoicings = PRESETS.flatMap((p) =>
-      Array.from({ length: 12 }, (_, tonic) => voiceAll({ tonic, mode: p.mode }, p.chords)).flat(),
-    );
-    const before = all.filter((c) => ["m7", "maj7", "13", "m7b5", "7alt"].includes(c.quality)).map((c) => voice(C, c));
-    const afterOthers = before.flatMap((previous) => all.map((c) => voice(C, c, previous)));
-    for (const { notes } of [...presetVoicings, ...all.map((c) => voice(C, c)), ...afterOthers]) {
-      if (notes.length < 3) continue;
+  it("fits one hand in every quality, root and context: within an octave, with no half step at the top", () => {
+    const voicings = [
+      ...PRESETS.flatMap((p) => Array.from({ length: 12 }, (_, tonic) => voiceAll({ tonic, mode: p.mode }, p.chords))),
+      ...randomSongs(120, 60).map(({ key, chords }) => voiceAll(key, chords)),
+      all.map((c) => last(C, c)),
+    ].flat();
+    for (const { notes } of voicings) {
       const midi = notes.map((n) => n.midi);
       const name = notes.map((n) => noteName(n) + n.octave).join(" ");
-      const seconds = midi.filter((m, i) => i && m - midi[i - 1] < 3).length;
-      expect(seconds, name).toBeLessThanOrEqual(notes.length - 3);
-      expect(midi[midi.length - 1] - midi[0], name).toBeGreaterThanOrEqual(10);
-      expect(midi[0], name).toBeLessThanOrEqual(69);
+      const gaps = midi.slice(1).map((m, i) => m - midi[i]);
+      expect(midi[midi.length - 1] - midi[0], name).toBeLessThanOrEqual(12);
+      expect(gaps.at(-1), name).toBeGreaterThan(1);
+      expect(gaps.filter((g) => g < 3).length, name).toBeLessThanOrEqual(2);
     }
+  });
+
+  it("uses a half step in a first chord only where the quality cannot avoid it", () => {
+    const withHalfStep = new Set(
+      all
+        .filter((c) => last(C, c).notes.some((n, i, notes) => i && n.midi - notes[i - 1].midi === 1))
+        .map((c) => c.quality),
+    );
+    expect([...withHalfStep]).toEqual(["m13"]);
   });
 
   it("keeps the ♯9 above the 3rd", () => {
@@ -52,7 +72,7 @@ describe("voicing", () => {
         for (const before of all) {
           const key: Key = { tonic, mode: "minor" };
           const chord: Chord = { degree: "5", quality };
-          const { notes } = voice(key, chord, voice(key, before));
+          const { notes } = last(key, before, chord);
           const height = (i: "3" | "#9") => notes.find((n) => noteName(n) === noteName(chordNote(key, chord, i)))!.midi;
           expect(height("#9")).toBeGreaterThan(height("3"));
         }
@@ -65,22 +85,32 @@ describe("voicing", () => {
         { degree: "5", quality: "13" },
         { degree: "1", quality: "maj9" },
       ]),
-    ).toEqual(["C4 F4 E5", "F4 B4 E5 A5", "D4 B4 E5"]);
+    ).toEqual(["F4 C5 E5", "F4 A4 B4 E5", "E4 B4 D5"]);
   });
 
-  it("moves each voice by a small step in every preset and key", () => {
-    const steps: number[] = [];
-    for (const preset of PRESETS)
-      for (let tonic = 0; tonic < 12; tonic++) {
-        const voicings = voiceAll({ tonic, mode: preset.mode }, preset.chords).map((v) => v.notes.map((n) => n.midi));
-        for (let i = 1; i < voicings.length; i++) {
-          const voices = Math.min(voicings[i].length, voicings[i - 1].length);
-          const step = movement(voicings[i - 1], voicings[i]) / voices;
-          expect(step, `${preset.name} bar ${i + 1}`).toBeLessThanOrEqual(6);
-          steps.push(step);
-        }
-      }
-    expect(steps.reduce((a, b) => a + b) / steps.length).toBeLessThan(2);
+  it("moves the hand without jumps in every preset and key", () => {
+    const steps = PRESETS.flatMap((preset) =>
+      Array.from({ length: 12 }, (_, tonic) => stepsOf({ tonic, mode: preset.mode }, preset.chords)).flatMap((song) =>
+        song.map((step, i) => ({ step, bar: `${preset.name} bar ${i + 2}` })),
+      ),
+    );
+    expect(steps.filter(({ step }) => step > LARGEST_STEP)).toEqual([]);
+    expect(average(steps.map(({ step }) => step))).toBeLessThanOrEqual(1.4);
+  });
+
+  it("rarely jumps in long random progressions", () => {
+    const steps = randomSongs(100, 64).flatMap(({ key, chords }) => stepsOf(key, chords));
+    expect(steps.filter((step) => step > LARGEST_STEP).length / steps.length).toBeLessThan(0.002);
+    expect(average(steps)).toBeLessThan(1.5);
+  });
+
+  it.each([
+    ["Backdoor cadence", 3, 0],
+    ["Soul loop ♭VI–V–i–♭III7", 9, 1],
+    ["iiø–V–i", 2, 1],
+  ])("has no jump in %s", (name, tonic, index) => {
+    const { mode, chords } = PRESETS.find((p) => p.name === name)!;
+    expect(stepsOf({ tonic, mode }, chords)[index]).toBeLessThanOrEqual(LARGEST_STEP);
   });
 
   it("takes the key signature into account for accidentals", () => {

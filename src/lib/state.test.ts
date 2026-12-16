@@ -6,17 +6,45 @@ import {
   type Event,
   MAX_CHORDS,
   nextPosition,
+  previewChoice,
   reduce,
   selectedIndex,
   type State,
 } from "./state";
 import { emptyState, parse, serialize } from "./storage";
+import { contextFor, GROUPS, suggest } from "./suggest";
 import { type Chord, chordName } from "./theory";
+import { voiceAll } from "./voicing";
 
 const run = (state: State, ...events: Event[]) => events.reduce(reduce, state);
 const names = (s: State) => s.song.chords.map((c) => chordName(s.song.key, c));
 const add = (degree: string, quality: Chord["quality"]): Event => ({ type: "choose", chord: { degree, quality } });
 const song = () => run(emptyState(), add("2", "m9"), add("5", "13"), add("1", "maj9"));
+
+describe("previewChoice", () => {
+  it("plays every suggestion exactly as the song has it after the choice", () => {
+    for (const preset of PRESETS) {
+      const loaded = run(emptyState(), { type: "load", mode: preset.mode, chords: preset.chords });
+      loaded.song.chords.forEach(({ id }, index) => {
+        for (const action of ["add", "swap"] as const) {
+          const state = run(loaded, { type: "select", id }, { type: "action", action });
+          const groups = suggest(contextFor(state.song.key, state.song.chords, action, index));
+          for (const { chord } of GROUPS.flatMap((group) => groups[group].slice(0, 3))) {
+            const { song } = run(state, { type: "choose", chord });
+            const at = action === "add" ? index + 1 : index;
+            const heard = previewChoice(state, chord);
+            expect(heard[at ? 1 : 0]).toEqual(voiceAll(song.key, song.chords)[at]);
+            expect(heard).toHaveLength(1 + (at ? 1 : 0) + (song.chords[at + 1] ? 1 : 0));
+          }
+        }
+      });
+    }
+  });
+
+  it("plays the first chord of an empty song alone", () => {
+    expect(previewChoice({ ...emptyState(), action: "swap" }, { degree: "1", quality: "m9" })).toHaveLength(1);
+  });
+});
 
 describe("editing", () => {
   it("adds after the selected chord, swaps, moves and deletes", () => {

@@ -1,5 +1,6 @@
 import { type Action } from "./suggest";
 import { type Chord, type Key, type Mode, sameChord } from "./theory";
+import { voiceAll, type Voicing } from "./voicing";
 
 export const MAX_CHORDS = 64;
 export const TEMPO = { min: 40, max: 220, initial: 120 };
@@ -117,6 +118,13 @@ export function reduce(state: State, event: Event): State {
     case "settings":
       return { ...state, settings: { ...state.settings, ...event.settings } };
   }
+}
+
+/** The chord as it sounds after the user chooses it, between its neighbours. */
+export function previewChoice(state: State, chord: Chord): Voicing[] {
+  const after = reduce(state, { type: "choose", chord });
+  const index = selectedIndex(after);
+  return voiceAll(after.song.key, after.song.chords).slice(Math.max(0, index - 1), index + 2);
 }
 
 /** What a key does on a focused bar. Enter keeps its native meaning: it presses the button. */

@@ -187,8 +187,12 @@ h2:focus {
   position: absolute;
   top: 42px;
   left: 0;
-  pointer-events: none;
   z-index: 1;
+}
+/* VexFlow draws invisible shapes with their own pointer-events. */
+.notation,
+.notation * {
+  pointer-events: none;
 }
 .line.empty {
   height: 104px;
@@ -349,9 +353,35 @@ summary {
 }
 .groups {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 2rem;
   margin-top: 0.75rem;
+}
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  margin: 0.5rem 0;
+  background: var(--paper);
+  border-bottom: 1.5px solid var(--ink);
+}
+.tabs button {
+  flex: 1;
+  min-height: 3.25rem;
+  border: 0;
+  border-bottom: 4px solid transparent;
+  border-radius: 0;
+  font-family: var(--hand);
+  font-size: 1.35rem;
+  color: var(--faded);
+}
+.tabs button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--pencil);
+}
+.tabs button:focus-visible {
+  outline-offset: -4px;
 }
 .suggestion {
   border-top: 1.5px solid var(--rule);

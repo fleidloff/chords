@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import { Player } from "@/lib/audio";
 import { type Preset } from "@/lib/presets";
-import { type Event, MAX_CHORDS, reduce, selectedIndex, TEMPO } from "@/lib/state";
+import { type Event, MAX_CHORDS, previewChoice, reduce, selectedIndex, TEMPO } from "@/lib/state";
 import { emptyState, parse, serialize, STORAGE_KEY } from "@/lib/storage";
-import { contextFor, suggest } from "@/lib/suggest";
+import { contextFor, type Group, suggest } from "@/lib/suggest";
 import { toggleTheme } from "@/lib/theme";
 import {
   type Chord,
@@ -16,7 +16,7 @@ import {
   MODES,
   pickerLabel,
 } from "@/lib/theory";
-import { voice, voiceAll } from "@/lib/voicing";
+import { voiceAll } from "@/lib/voicing";
 import { Presets } from "./Presets";
 import { Staff } from "./Staff";
 import { Suggestions } from "./Suggestions";
@@ -24,6 +24,11 @@ import { Suggestions } from "./Suggestions";
 /** Space plays from a bar and from the page. All other controls keep their own use of Space. */
 const isFreeForSpace = (target: EventTarget | null) =>
   target instanceof Element && (target.matches(".bar") || !target.closest("button, input, select, summary, a"));
+
+const tabs = () => document.querySelector("[role=tablist]");
+/** How many pixels of the element are below the visible page. Zero without an element: wide screens have no tabs. */
+const hiddenBelow = (element: Element | null) =>
+  element ? Math.max(0, element.getBoundingClientRect().bottom - window.innerHeight) : 0;
 
 function restore() {
   try {
@@ -47,6 +52,7 @@ export function App() {
   const [playingId, setPlayingId] = useState<number>();
   const [player] = useState(() => new Player(setPlayingId));
   const [tempoDraft, setTempoDraft] = useState<string>();
+  const [tab, setTab] = useState<Group>("safe");
   const presetMenu = useRef<HTMLDetailsElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const suggestionsTitle = useRef<HTMLHeadingElement>(null);
@@ -94,13 +100,13 @@ export function App() {
     if (playingId === undefined) player.preview([voicings[index]]);
     else player.start(chords[index].id);
     focusSelected();
+    requestAnimationFrame(() => {
+      const distance = hiddenBelow(tabs());
+      const bar = editor.current?.querySelector(`[data-bar="${index}"]`);
+      if (distance > 0 && bar && bar.getBoundingClientRect().top > distance) window.scrollBy(0, distance);
+    });
   };
-  const preview = (chord: Chord) => {
-    const before = context.previous && voicings[mode === "add" ? selected : selected - 1];
-    const candidate = voice(key, chord, before);
-    const after = context.next && voice(key, context.next, candidate);
-    player.preview([before, candidate, after].filter((v) => v !== undefined));
-  };
+  const preview = (chord: Chord) => player.preview(previewChoice(state, chord));
   const choose = (chord: Chord) => {
     const name = chordName(key, chord);
     edit(
@@ -137,7 +143,8 @@ export function App() {
     requestAnimationFrame(() => {
       const title = suggestionsTitle.current!;
       title.focus({ preventScroll: true });
-      if (title.getBoundingClientRect().top > window.innerHeight * 0.6) title.scrollIntoView();
+      if (title.getBoundingClientRect().top > window.innerHeight * 0.6 || hiddenBelow(tabs()) > 0)
+        title.scrollIntoView();
     });
   };
   const load = (preset: Preset) => {
@@ -373,6 +380,8 @@ export function App() {
           <Suggestions
             chordKey={key}
             groups={groups}
+            tab={tab}
+            onTab={setTab}
             verb={mode === "swap" ? "Swap" : atEnd ? "Add" : "Insert"}
             onPreview={preview}
             onChoose={choose}
