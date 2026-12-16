@@ -7,9 +7,13 @@ const C: Key = { tonic: 0, mode: "major" };
 const names = (key: Key, chords: Chord[]) =>
   voiceAll(key, chords).map((v) => v.notes.map((n) => noteName(n) + n.octave).join(" "));
 const last = (key: Key, ...chords: Chord[]) => voiceAll(key, chords).at(-1)!;
+/** The last step leads back to the first bar. */
 const stepsOf = (key: Key, chords: Chord[]) => {
   const midi = voiceAll(key, chords).map((v) => v.notes.map((n) => n.midi));
-  return midi.slice(1).map((to, i) => movement(midi[i], to) / Math.min(midi[i].length, to.length));
+  return midi.map((from, i) => {
+    const to = midi[(i + 1) % midi.length];
+    return movement(from, to) / Math.min(from.length, to.length);
+  });
 };
 const average = (values: number[]) => values.reduce((a, b) => a + b) / values.length;
 const DEGREES = ["1", "b2", "2", "b3", "3", "4", "#4", "5", "b6", "6", "b7", "7"];
@@ -88,17 +92,17 @@ describe("voicing", () => {
     ).toEqual(["F4 C5 E5", "F4 A4 B4 E5", "E4 B4 D5"]);
   });
 
-  it("moves the hand without jumps in every preset and key", () => {
+  it("moves the hand without jumps in every preset and key, also when it loops", () => {
     const steps = PRESETS.flatMap((preset) =>
       Array.from({ length: 12 }, (_, tonic) => stepsOf({ tonic, mode: preset.mode }, preset.chords)).flatMap((song) =>
-        song.map((step, i) => ({ step, bar: `${preset.name} bar ${i + 2}` })),
+        song.map((step, i) => ({ step, bar: `${preset.name} after bar ${i + 1}` })),
       ),
     );
     expect(steps.filter(({ step }) => step > LARGEST_STEP)).toEqual([]);
     expect(average(steps.map(({ step }) => step))).toBeLessThanOrEqual(1.4);
   });
 
-  it("rarely jumps in long random progressions", () => {
+  it("rarely jumps in long random progressions that loop", () => {
     const steps = randomSongs(100, 64).flatMap(({ key, chords }) => stepsOf(key, chords));
     expect(steps.filter((step) => step > LARGEST_STEP).length / steps.length).toBeLessThan(0.002);
     expect(average(steps)).toBeLessThan(1.5);
@@ -111,6 +115,22 @@ describe("voicing", () => {
   ])("has no jump in %s", (name, tonic, index) => {
     const { mode, chords } = PRESETS.find((p) => p.name === name)!;
     expect(stepsOf({ tonic, mode }, chords)[index]).toBeLessThanOrEqual(LARGEST_STEP);
+  });
+
+  it("gives a loop the same voicings from any starting bar", () => {
+    for (const { mode, chords } of PRESETS)
+      for (let tonic = 0; tonic < 12; tonic++) {
+        const key = { tonic, mode };
+        const rotated = voiceAll(key, [...chords.slice(1), chords[0]]);
+        expect([rotated.at(-1), ...rotated.slice(0, -1)]).toEqual(voiceAll(key, chords));
+      }
+  });
+
+  it("handles no bars, one bar and two bars", () => {
+    expect(voiceAll(C, [])).toEqual([]);
+    expect(names(C, [{ degree: "1", quality: "maj9" }])).toEqual(["E4 B4 D5"]);
+    for (const [first, second] of [all, all.toReversed()].map((list) => [list[3], list[40]]))
+      for (const step of stepsOf(C, [first, second])) expect(step).toBeLessThanOrEqual(LARGEST_STEP);
   });
 
   it("takes the key signature into account for accidentals", () => {

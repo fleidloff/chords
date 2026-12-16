@@ -60,14 +60,14 @@ describe("spelling", () => {
     expect(chordName(key("B", "major"), chord("#5", "dim7"))).toBe("Gdim7");
   });
 
-  it("uses simple names for unusual degrees, with a matching numeral", () => {
+  it("uses simple names and simple numerals for unusual degrees", () => {
     const C = key("C", "major");
     expect(chordName(C, chord("b1", "9#11"))).toBe("B9♯11");
-    expect(roman(C, chord("b1", "9#11"))).toBe("VII9♯11");
+    expect(roman(chord("b1", "9#11"))).toBe("VII9♯11");
     expect(chordName(C, chord("bb3", "9#11"))).toBe("D9♯11");
-    expect(roman(C, chord("bb3", "9#11"))).toBe("II9♯11");
+    expect(roman(chord("bb3", "9#11"))).toBe("II9♯11");
     expect(chordName(key("D", "dorian"), chord("b1", "9#11"))).toBe("D♭9♯11");
-    expect(roman(key("D", "dorian"), chord("b1", "9#11"))).toBe("♭I9♯11");
+    expect(roman(chord("b1", "9#11"))).toBe("VII9♯11");
   });
 
   it("uses the signature of the mode", () => {
@@ -90,10 +90,15 @@ describe("spelling", () => {
   });
 
   it("writes Roman numerals relative to the major scale", () => {
-    expect(roman(key("C", "major"), chord("b7", "9"))).toBe("♭VII9");
-    expect(roman(key("C", "major"), chord("2", "m7b5"))).toBe("iiø7");
-    expect(roman(key("C", "major"), chord("#1", "dim7"))).toBe("♯i°7");
-    expect(roman(key("C", "major"), chord("4", "m9"))).toBe("iv9");
+    expect(roman(chord("b7", "9"))).toBe("♭VII9");
+    expect(roman(chord("2", "m7b5"))).toBe("iiø7");
+    expect(roman(chord("#1", "dim7"))).toBe("♯i°7");
+    expect(roman(chord("4", "m9"))).toBe("iv9");
+    expect(roman(chord("#4", "m7b5"))).toBe("♯ivø7");
+    expect(roman(chord("#1", "9"))).toBe("♭II9");
+    expect(["b1", "b4", "#3", "#7", "bb3", "bb7"].map((d) => roman(chord(d, "9")))).toEqual(
+      ["VII", "III", "IV", "I", "II", "VI"].map((numeral) => `${numeral}9`),
+    );
   });
 
   it("moves degrees by letter and size", () => {

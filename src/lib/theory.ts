@@ -333,14 +333,18 @@ export function allIntervals(c: Chord): Interval[] {
 export const chordTones = (key: Key, c: Chord) => allIntervals(c).map((i) => chordNote(key, c, i));
 
 const ROMANS = ["I", "II", "III", "IV", "V", "VI", "VII"];
-export function romanBase(key: Key, c: Chord): string {
-  const respelled = rootNote(key, c).letter !== degreeNote(key, c.degree).letter;
-  const degree = respelled && !PLAIN_DEGREE.test(c.degree) ? COMMON_DEGREES[degreeSize(c.degree)[1]] : c.degree;
+/**
+ * Uses the common numeral for an unusual degree, so D♭9♯11 in D Dorian is VII9♯11 and not ♭I9♯11.
+ * Besides ♯IV, only diminished chords have a sharp numeral: ♯i°7 passes up to ii.
+ */
+export function romanBase(c: Chord): string {
+  const usual = isDiminished(c) ? PLAIN_DEGREE : /^(?:[1-7]|b[23567]|#4)$/;
+  const degree = usual.test(c.degree) ? c.degree : COMMON_DEGREES[degreeSize(c.degree)[1]];
   const numeral = ROMANS[degreeSize(degree)[0]];
   const lower = familyOf(c) === "min" || isDiminished(c);
   return degreeName(degree.slice(0, -1)) + (lower ? numeral.toLowerCase() : numeral);
 }
-export const roman = (key: Key, c: Chord) => romanBase(key, c) + QUALITIES[c.quality].roman;
+export const roman = (c: Chord) => romanBase(c) + QUALITIES[c.quality].roman;
 
 /** Semitones of the chord tones above the tonic. */
 export const semitonesInKey = (c: Chord) =>

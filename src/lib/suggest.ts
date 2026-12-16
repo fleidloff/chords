@@ -318,7 +318,7 @@ function diatonic({ key }: Context): Candidate[] {
         : "";
       return {
         chord,
-        roman: roman(key, chord),
+        roman: roman(chord),
         reason: text + sus,
         group: "safe" as const,
         device: "diatonic" as const,
@@ -342,7 +342,7 @@ function variants({ key, replaced }: Context): Candidate[] {
         .map((i) => `${intervalName(i)} (${noteName(chordNote(key, chord, i))})`);
       return {
         chord,
-        roman: roman(key, chord),
+        roman: roman(chord),
         reason: colors.length
           ? `Same root as ${chordName(key, replaced)} in another color: ${list(colors)}.`
           : `Same root as ${chordName(key, replaced)}, reduced to the 3rd and the 7th.`,
@@ -374,7 +374,7 @@ function borrowed({ key, next }: Context): Candidate[] {
             (!next || (next.degree === "1" && ["maj", "dom", "sus"].includes(familyOf(next))));
           return {
             chord,
-            roman: roman(key, chord),
+            roman: roman(chord),
             reason: backdoor
               ? `Backdoor dominant, b${origin}: resolves up a whole step to ${next ? chordName(key, next) : tonic}.`
               : `B${origin}: brings in ${list(foreign.map(noteName))}.`,
@@ -402,7 +402,7 @@ function dominants(context: Context): Candidate[] {
     const result: Candidate[] = [];
     const toTonic = target.degree === "1";
     const targetName = chordName(key, target);
-    const suffix = toTonic ? "" : `/${romanBase(key, target)}`;
+    const suffix = toTonic ? "" : `/${romanBase(target)}`;
     const goThere = next ? "" : ` Go to ${targetName} next.`;
     const urgency = next ? 2.5 : isModal(key) ? -1 : 0;
     const v = degreeFrom(key, target, 4, 7);
@@ -462,7 +462,7 @@ function dominants(context: Context): Candidate[] {
       const chord: Chord = { degree: degreeFrom(key, target, 1, 1), quality };
       result.push({
         chord,
-        roman: `${roman(key, chord)} (subV${suffix})`,
+        roman: `${roman(chord)} (subV${suffix})`,
         reason: `Tritone sub of ${original}: same tritone ${third} and ${noteName(chordNote(key, plain, "b7"))}. The root ${next ? "slides" : "wants to slide"} down a half step to ${targetName}.`,
         group: "spicy",
         device: "tritone-sub",
@@ -482,7 +482,7 @@ function relatedTwo({ key, next }: Context): Candidate[] {
   return [
     {
       chord,
-      roman: `ii${QUALITIES[chord.quality].roman}${goal.degree === "1" ? "" : `/${romanBase(key, goal)}`}`,
+      roman: `ii${QUALITIES[chord.quality].roman}${goal.degree === "1" ? "" : `/${romanBase(goal)}`}`,
       reason: `Forms a ii–V pair with ${chordName(key, next)}: the root falls a fifth.`,
       group: "colorful",
       device: "related-ii",
@@ -503,7 +503,7 @@ function passingDiminished({ key, previous, next }: Context): Candidate[] {
     const rootless = alteration > 0 ? ` Same notes as ${chordName(key, dominant)} without its root.` : "";
     result.push({
       chord,
-      roman: roman(key, chord),
+      roman: roman(chord),
       reason: `Passing diminished: fills the step ${direction} from ${from} to ${noteName(rootNote(key, target))}.${rootless}${next ? "" : ` Go to ${chordName(key, target)} next.`}`,
       group: "colorful",
       device: "diminished",
@@ -542,7 +542,7 @@ function mediants({ key, previous, next }: Context): Candidate[] {
         .find((n) => triad.includes(pitchClass(n)))!;
       return {
         chord,
-        roman: roman(key, chord),
+        roman: roman(chord),
         reason: `Chromatic mediant of ${chordName(key, anchor)}: same chord type, root ${STEP_NAMES[motion]}${previous ? "" : " from it"}. The two triads share only ${noteName(common)}.`,
         group: "spicy",
         device: "mediant",
@@ -560,7 +560,7 @@ function sideSlip({ key, previous, next }: Context): Candidate[] {
   return [
     {
       chord,
-      roman: roman(key, chord),
+      roman: roman(chord),
       reason: `Side-slip: ${name} moved up a half step. ${next ? `Slides back to ${chordName(key, next)}.` : `Slide back to ${name} next.`}`,
       group: "spicy",
       device: "side-slip",
@@ -576,7 +576,7 @@ function bluesTonic({ key }: Context): Candidate[] {
   return [
     {
       chord,
-      roman: roman(key, chord),
+      roman: roman(chord),
       reason: `Funk and blues home chord: the major 3rd ${noteName(chordNote(key, chord, "3"))} clashes with the ♯9 ${noteName(chordNote(key, chord, "#9"))}.`,
       group: "spicy",
       device: "blues",

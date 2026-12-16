@@ -82,31 +82,38 @@ function bassNote(key: Key, chord: Chord): Pitch {
   return at(root, low.octave + (low.midi < 36 ? 1 : low.midi > 47 ? -1 : 0));
 }
 
-type Path = { notes: Pitch[]; midi: number[]; cost: number; previous?: Path };
+type Path = { option: number; cost: number; previous?: Path };
 const cheapest = (paths: Path[]) => paths.reduce((a, b) => (b.cost < a.cost ? b : a));
 
-/** Finds the cheapest path through the voicings of all chords, so no chord leads into a large jump later. */
+/**
+ * Finds the cheapest closed path through the voicings of all chords. The last chord leads back to the first one,
+ * because the progression loops. So each voicing of the first chord gets its own search.
+ */
 export function voiceAll(key: Key, chords: Chord[]): Voicing[] {
-  let paths: Path[] = [];
-  for (const chord of chords) {
-    const before = paths;
-    paths = placements(key, chord).map((notes) => {
-      const midi = notes.map((n) => n.midi);
-      const shape = shapeCost(notes);
-      if (!before.length) return { notes, midi, cost: shape };
-      return cheapest(
-        before.map((previous) => ({
-          notes,
-          midi,
-          cost: previous.cost + shape + leadingCost(previous.midi, midi),
-          previous,
-        })),
+  if (!chords.length) return [];
+  const bars = chords.map((chord) =>
+    placements(key, chord).map((notes) => ({ notes, midi: notes.map((n) => n.midi), shape: shapeCost(notes) })),
+  );
+  const leading = bars.map((bar, i) => bar.map((to) => bars.at(i - 1)!.map((from) => leadingCost(from.midi, to.midi))));
+  const loops = bars[0].map((first, start) => {
+    let paths: Path[] = [{ option: start, cost: first.shape }];
+    for (let i = 1; i < bars.length; i++) {
+      const before = paths;
+      paths = bars[i].map(({ shape }, option) =>
+        cheapest(
+          before.map((previous) => ({
+            option,
+            cost: previous.cost + leading[i][option][previous.option] + shape,
+            previous,
+          })),
+        ),
       );
-    });
-  }
-  const best: Pitch[][] = [];
-  for (let path = paths.length ? cheapest(paths) : undefined; path; path = path.previous) best.unshift(path.notes);
-  return chords.map((chord, i) => ({ notes: best[i], bass: bassNote(key, chord) }));
+    }
+    return cheapest(paths.map((path) => ({ ...path, cost: path.cost + leading[0][start][path.option] })));
+  });
+  const options: number[] = [];
+  for (let path: Path | undefined = cheapest(loops); path; path = path.previous) options.unshift(path.option);
+  return chords.map((chord, i) => ({ notes: bars[i][options[i]].notes, bass: bassNote(key, chord) }));
 }
 
 export const needsAccidental = (n: Note, signature: number[]) => n.alt !== signature[n.letter];

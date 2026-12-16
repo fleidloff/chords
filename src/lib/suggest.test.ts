@@ -11,11 +11,13 @@ import {
   degreeSize,
   fitsScale,
   type Interval,
+  isDiminished,
   type Key,
   type Mode,
   MODES,
   noteName,
   pitchClass,
+  QUALITIES,
   type Quality,
   rootMotion,
   rootNote,
@@ -215,6 +217,31 @@ describe("suggestions", () => {
   );
 });
 
+const NUMERALS = ["I", "♭II", "II", "♭III", "III", "IV", "♯IV", "♭V", "V", "♭VI", "VI", "♭VII", "VII"];
+const SHARP_NUMERALS = ["♯I", "♯II", "♯V", "♯VI"];
+const NUMERAL = "([♭♯]*(?:VII|VI|IV|V|III|II|I))";
+const SIZES = [0, 2, 4, 5, 7, 9, 11];
+const ROMANS = ["I", "II", "III", "IV", "V", "VI", "VII"];
+const numeralSize = (numeral: string) =>
+  SIZES[ROMANS.indexOf(numeral.replace(/[♭♯]/g, ""))] + (numeral[0] === "♭" ? -1 : numeral[0] === "♯" ? 1 : 0);
+
+/** "V7/ii" counts from ii. "VII9♯11 (subV/♭VII)" counts from the tonic, and its target is a half step lower. */
+function checkNumeral(key: Key, c: Chord, text: string, context: string) {
+  const find = (pattern: string) => text.match(new RegExp(pattern, "i"));
+  const main = find(`^${NUMERAL}`)![1];
+  const sub = find(`\\(subV(?:/${NUMERAL})?\\)$`);
+  const base = find(`/${NUMERAL}$`)?.[1];
+  const allowed = isDiminished(c) ? [...NUMERALS, ...SHARP_NUMERALS] : NUMERALS;
+  const size = (numeral?: string) => (numeral ? numeralSize(numeral.toUpperCase()) : 0);
+  const lower = QUALITIES[c.quality].family === "min" || isDiminished(c);
+  const pitch = (12 + pitchClass(rootNote(key, c)) - key.tonic) % 12;
+  expect(allowed, context).toContain(main.toUpperCase());
+  for (const name of [sub?.[1], base]) if (name) expect(NUMERALS, context).toContain(name.toUpperCase());
+  expect(main, context).toBe(lower ? main.toLowerCase() : main.toUpperCase());
+  expect((size(main) + size(base) + 12) % 12, context).toBe(pitch);
+  if (sub) expect((size(sub[1]) + 1) % 12, context).toBe(pitch);
+}
+
 /** The root must have the letter that the interval asks for, unless that name is hard to read. */
 function checkSpelling(key: Key, c: Chord, from: Chord, steps: number, context: string) {
   const strict = transpose(rootNote(key, from), steps, rootMotion(from, c));
@@ -228,7 +255,7 @@ function check(key: Key, { chord: c, reason, roman }: Suggestion, previous?: Cho
   const pcs = (x: Chord) => chordTones(key, x).map(pitchClass);
   const third = pitchClass(chordNote(key, c, "3"));
   const neighbour = (name: string) => [previous, next].find((n) => n && chordName(key, n) === name)!;
-  expect(roman).not.toBe("");
+  checkNumeral(key, c, roman, context);
   for (const n of chordTones(key, c)) expect(Math.abs(n.alt), context).toBeLessThanOrEqual(2);
   expect(reason).not.toMatch(/undefined|NaN|\{/);
 
