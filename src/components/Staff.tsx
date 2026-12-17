@@ -96,6 +96,7 @@ type Props = {
   chordKey: Key;
   chords: PlacedChord[];
   voicings: Voicing[];
+  /** The part ends with a repeat sign. */
   loop: boolean;
   /** -1 when the selected bar is in another part. */
   selected: number;
@@ -111,7 +112,7 @@ export function Staff(props: Props) {
   const { part, first, last: lastPart, dimmed, adding, full, chordKey, chords, voicings, loop, selected } = props;
   const { playingId, onSelect, onStep, onMove, onDelete, onAppend } = props;
   const ofPart = part ? ` of part ${part}` : "";
-  const finalBar = !lastPart ? BarlineType.DOUBLE : loop ? BarlineType.REPEAT_END : BarlineType.END;
+  const finalBar = loop ? BarlineType.REPEAT_END : lastPart ? BarlineType.END : BarlineType.DOUBLE;
   const [available, setWidth] = useState(0);
   const scale = available < PHONE.width ? PHONE.scale : 1;
   const width = Math.floor(available / scale);

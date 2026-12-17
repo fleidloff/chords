@@ -8,6 +8,7 @@ import {
   type Event,
   MAX_CHORDS,
   nextPosition,
+  playedChords,
   previewChoice,
   reduce,
   selectedIndex,
@@ -338,6 +339,43 @@ describe("parts", () => {
     expect(partNames(restored)).toEqual(partNames(start));
     expect(restored.song.parts.map((p) => p.key)).toEqual(start.song.parts.map((p) => p.key));
     expect(new Set(ids(restored)).size).toBe(5);
+  });
+});
+
+describe("repeat with parts", () => {
+  const Eb: Event = { type: "addPart", key: { tonic: 3, mode: "major" } };
+  const repeat = (loop: boolean, range?: "part"): Event => ({ type: "settings", settings: { loop, range } });
+  const withB = () => run(song(), Eb, add("2", "m9"), add("5", "7"));
+  const played = (s: State) => playedChords(s).map((c) => c.id);
+  const [a, b] = [
+    [1, 2, 3],
+    [4, 5],
+  ];
+
+  it("plays the whole song once or in a loop, and only the active part with Loop part", () => {
+    expect(played(run(withB(), repeat(false)))).toEqual([...a, ...b]);
+    expect(played(run(withB(), repeat(true)))).toEqual([...a, ...b]);
+    const partLoop = run(withB(), repeat(true, "part"));
+    expect(played(partLoop)).toEqual(b);
+    expect(played(run(partLoop, { type: "part", id: 1 }))).toEqual(a);
+    expect(played(run(partLoop, { type: "select", id: 2 }))).toEqual(a);
+  });
+
+  it("loops the whole song after part B is removed, and Loop part comes back with undo", () => {
+    const removed = run(withB(), repeat(true, "part"), { type: "removePart", id: 2 });
+    expect(played(removed)).toEqual(a);
+    expect(played(run(removed, { type: "undo" }))).toEqual(b);
+    expect(serialize(removed)).toBe(serialize(run(song(), repeat(true))));
+  });
+
+  it("saves Loop part only while it is chosen and the song has parts", () => {
+    const partLoop = run(withB(), repeat(true, "part"));
+    expect(JSON.parse(serialize(partLoop)).range).toBe("part");
+    expect(played(parse(serialize(partLoop))!)).toEqual(a);
+    const songLoop = run(partLoop, repeat(true));
+    expect(serialize(songLoop)).not.toContain("range");
+    expect(parse(serialize(songLoop))!.settings).toEqual({ tempo: 120, loop: true });
+    expect(parse(serialize(partLoop).replace('"part"', '"verse"'))!.settings).toEqual({ tempo: 120, loop: true });
   });
 });
 

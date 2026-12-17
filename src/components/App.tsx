@@ -6,13 +6,16 @@ import {
   allChords,
   type Event,
   keyPreview,
+  loopsPart,
   MAX_CHORDS,
   MAX_PARTS,
   partLabel,
+  playedChords,
   previewChoice,
   reduce,
   selectedIndex,
   songBars,
+  type State,
   suggestionContext,
   TEMPO,
 } from "@/lib/state";
@@ -80,6 +83,7 @@ export function App() {
   const atEnd = mode === "add" && selected === chords.length - 1;
   const selectedName = isEmpty ? "" : chordName(key, chords[selected]);
   const canAddPart = parts.length < MAX_PARTS && parts[0].chords.length > 0;
+  const partLoop = loopsPart(state);
 
   const bars = useMemo(() => songBars(song), [song]);
   const voicings = useMemo(() => voiceAll(bars), [bars]);
@@ -97,9 +101,15 @@ export function App() {
   );
   const groups = useMemo(() => suggest(context), [context]);
 
+  const playback = (target: Pick<State, "song" | "partId" | "settings">) => {
+    const ids = new Set(playedChords(target).map((c) => c.id));
+    const played = bars.flatMap(({ chord }, i) => (ids.has(chord.id) ? [{ id: chord.id, voicing: voicings[i] }] : []));
+    return { bars: played, tempo: settings.tempo, loop: settings.loop };
+  };
   useEffect(
-    () => player.update({ bars: bars.map(({ chord }, i) => ({ id: chord.id, voicing: voicings[i] })), ...settings }),
-    [player, bars, voicings, settings],
+    () => player.update(playback({ song, partId, settings })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- playback reads only these
+    [player, song, partId, settings, bars, voicings],
   );
   useEffect(() => () => player.stop(), [player]);
 
@@ -141,7 +151,10 @@ export function App() {
   const select = (id: number) => {
     dispatch({ type: "select", id });
     if (playingId === undefined) player.preview([voicings[bars.findIndex((b) => b.chord.id === id)]]);
-    else player.start(id);
+    else {
+      player.update(playback({ song, settings, partId: locate(id).owner.id }));
+      player.start(id);
+    }
     focusSelected();
     requestAnimationFrame(() => {
       const distance = hiddenBelow(tabs());
@@ -313,14 +326,36 @@ export function App() {
               onBlur={() => setTempoDraft(undefined)}
             />
           </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={settings.loop}
-              onChange={(e) => dispatch({ type: "settings", settings: { loop: e.target.checked } })}
-            />{" "}
-            Loop
-          </label>
+          {hasParts ? (
+            <label>
+              Repeat{" "}
+              <select
+                value={partLoop ? "part" : settings.loop ? "song" : "once"}
+                onChange={(e) =>
+                  dispatch({
+                    type: "settings",
+                    settings: {
+                      loop: e.target.value !== "once",
+                      range: e.target.value === "part" ? "part" : undefined,
+                    },
+                  })
+                }
+              >
+                <option value="once">Play once</option>
+                <option value="song">Loop song</option>
+                <option value="part">Loop part {label}</option>
+              </select>
+            </label>
+          ) : (
+            <label>
+              <input
+                type="checkbox"
+                checked={settings.loop}
+                onChange={(e) => dispatch({ type: "settings", settings: { loop: e.target.checked } })}
+              />{" "}
+              Loop
+            </label>
+          )}
         </div>
         <div className="tools" role="group" aria-label="Edit history">
           <button type="button" onClick={undo} disabled={!state.past.length}>
@@ -377,7 +412,7 @@ export function App() {
               chordKey={p.key}
               chords={p.chords}
               voicings={partVoicings[i]}
-              loop={settings.loop}
+              loop={partLoop ? p === part : settings.loop && i === parts.length - 1}
               selected={p === part ? selected : -1}
               adding={p === part && atEnd}
               full={isFull}

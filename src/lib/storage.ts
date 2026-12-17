@@ -12,7 +12,7 @@ export const emptyState = () =>
 const plain = (chords: PlacedChord[]) => chords.map(({ degree, quality }) => ({ degree, quality }));
 
 /** The main part stays at the top level, so a song with one part is saved exactly as before parts existed. */
-export function serialize({ song, settings }: State): string {
+export function serialize({ song, settings: { range, ...settings } }: State): string {
   const [main, ...more] = song.parts;
   return JSON.stringify({
     version: VERSION,
@@ -20,6 +20,7 @@ export function serialize({ song, settings }: State): string {
     chords: plain(main.chords),
     ...settings,
     ...(more.length && { parts: more.map(({ key, chords }) => ({ key, chords: plain(chords) })) }),
+    ...(more.length && range && { range }),
   });
 }
 
@@ -57,11 +58,11 @@ export function parse(text: string): State | undefined {
     return undefined;
   }
   if (!isRecord(data) || data.version !== VERSION) return undefined;
-  const { tempo, loop, parts: more = [] } = data;
+  const { tempo, loop, range, parts: more = [] } = data;
   if (!isIntegerIn(tempo, TEMPO.min, TEMPO.max) || typeof loop !== "boolean") return undefined;
   if (!Array.isArray(more) || more.length >= MAX_SAVED_PARTS) return undefined;
   const parts = [data, ...more].map(toPart);
   if (!parts.every((p) => p !== undefined)) return undefined;
   if (parts.reduce((total, p) => total + p.chords.length, 0) > MAX_CHORDS) return undefined;
-  return createState(parts, { tempo, loop });
+  return createState(parts, { tempo, loop, ...(range === "part" && { range }) });
 }

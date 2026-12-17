@@ -12,7 +12,8 @@ export type PlacedChord = Chord & { id: number };
 export type Part = { id: number; key: Key; chords: PlacedChord[] };
 /** parts[0] is the main part. It is never removed. */
 export type Song = { parts: Part[] };
-export type Settings = { tempo: number; loop: boolean };
+/** range "part" loops only the active part. It counts only while the song has more than one part. */
+export type Settings = { tempo: number; loop: boolean; range?: "part" };
 type Snapshot = { song: Song; selectedId?: number; partId: number };
 export type State = {
   song: Song;
@@ -70,6 +71,13 @@ export const songBars = (song: Song) =>
 
 export const activePart = ({ song, partId }: Pick<State, "song" | "partId">): Part =>
   song.parts.find((p) => p.id === partId) ?? song.parts[0];
+
+export const loopsPart = ({ song, settings }: Pick<State, "song" | "settings">) =>
+  settings.loop && settings.range === "part" && song.parts.length > 1;
+
+/** The bars the player gets: the active part with "Loop part", otherwise the whole song. */
+export const playedChords = (state: Pick<State, "song" | "partId" | "settings">) =>
+  loopsPart(state) ? activePart(state).chords : allChords(state.song);
 
 type Position = Pick<State, "song" | "partId" | "selectedId">;
 
