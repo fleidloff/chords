@@ -4,9 +4,9 @@ import { type Key, keyName, speak } from "@/lib/theory";
 import { KeyPicker } from "./KeyPicker";
 
 const TITLES: Record<Group, [title: string, text: string]> = {
-  safe: ["Safe", "Close keys: most chords stay the same."],
-  colorful: ["Colorful", "The same home note, or a close relative."],
-  spicy: ["Spicy", "Few shared chords: the jump is the effect."],
+  safe: ["Safe", "One note changes at most, so most chords stay."],
+  colorful: ["Colorful", "Two or three notes change."],
+  spicy: ["Spicy", "Four or more notes change: the jump is the effect."],
 };
 
 type Props = {

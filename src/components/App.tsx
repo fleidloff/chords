@@ -63,6 +63,7 @@ export function App() {
   const editor = useRef<HTMLDivElement>(null);
   const suggestionsTitle = useRef<HTMLHeadingElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
+  const lastPartLabel = useRef<HTMLDivElement>(null);
 
   const { song, settings, action, partId, selectedId } = state;
   const { parts } = song;
@@ -184,8 +185,8 @@ export function App() {
     dispatch({ type: "append", partId: id });
     setNotice(
       last
-        ? `Choose the next chord after ${chordName(target.key, last)}${hasParts ? ` in part ${letter}` : ""}.`
-        : `Choose the first chord${hasParts ? ` of part ${letter}` : ""}.`,
+        ? `Choose the next chord after ${chordName(target.key, last)}${hasParts ? ` in part\u00a0${letter}` : ""}.`
+        : `Choose the first chord${hasParts ? ` of part\u00a0${letter}` : ""}.`,
     );
     focusTitle();
   };
@@ -215,17 +216,20 @@ export function App() {
   };
   const addPart = (next: Key) => {
     sheet.current!.close();
-    edit({ type: "addPart", key: next }, `Added part ${partLabel(parts.length)} in ${keyName(next)}. Undo removes it.`);
+    edit(
+      { type: "addPart", key: next },
+      `Added part\u00a0${partLabel(parts.length)} in ${keyName(next)}. Undo removes it.`,
+    );
     requestAnimationFrame(() => {
       suggestionsTitle.current!.focus({ preventScroll: true });
-      editor.current!.querySelector(".part-label:last-of-type")!.scrollIntoView();
+      lastPartLabel.current?.scrollIntoView();
     });
   };
   const removePart = (index: number) => {
     const count = parts[index].chords.length;
     edit(
       { type: "removePart", id: parts[index].id },
-      `Removed part ${partLabel(index)}${count ? ` and its ${count === 1 ? "chord" : `${count} chords`}` : ""}. Undo brings it back.`,
+      `Removed part\u00a0${partLabel(index)}${count ? ` and its ${count === 1 ? "chord" : `${count} chords`}` : ""}. Undo brings it back.`,
     );
     focusSelected();
   };
@@ -331,7 +335,7 @@ export function App() {
               edit(
                 { type: "clear" },
                 hasParts
-                  ? `Cleared part ${label}. Undo brings back its chords.`
+                  ? `Cleared part\u00a0${label}. Undo brings back its chords.`
                   : "Cleared. Undo brings back your chords.",
               );
               focusSelected();
@@ -354,7 +358,7 @@ export function App() {
         {parts.map((p, i) => (
           <Fragment key={p.id}>
             {hasParts && (
-              <div className="part-label">
+              <div className="part-label" ref={i === parts.length - 1 ? lastPartLabel : undefined}>
                 <p aria-hidden="true">
                   <b>{partLabel(i)}</b> · {keyName(p.key)}
                 </p>
