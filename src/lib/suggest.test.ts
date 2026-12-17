@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { BORROW_SOURCES, contextFor, DIATONIC, GROUPS, roleSentences, type Suggestion, suggest } from "./suggest";
+import {
+  BORROW_SOURCES,
+  contextFor,
+  DIATONIC,
+  GROUPS,
+  keyOptions,
+  roleSentences,
+  type Suggestion,
+  suggest,
+} from "./suggest";
 import {
   allIntervals,
   type Chord,
@@ -13,7 +22,9 @@ import {
   type Interval,
   isDiminished,
   type Key,
+  keyName,
   type Mode,
+  MODE_GROUPS,
   MODES,
   noteName,
   pitchClass,
@@ -310,3 +321,52 @@ function parseNote(name: string): number {
   const alt = [...name.slice(1)].reduce((sum, a) => sum + (a === "♭" ? -1 : 1), 0);
   return pitchClass({ letter: "CDEFGAB".indexOf(name[0]), alt });
 }
+
+describe("keys for a new part", () => {
+  const names = (key: Key) => {
+    const options = keyOptions(key);
+    return GROUPS.map((group) => options[group].map((o) => keyName(o.key)));
+  };
+
+  it.each([
+    [
+      C("major"),
+      ["G major", "F major", "A minor"],
+      ["C minor", "C Mixolydian", "E minor", "D major"],
+      ["E major", "A♭ major", "G♭ major", "D♭ major"],
+    ],
+    [
+      { tonic: 9, mode: "minor" } as Key,
+      ["E minor", "D minor", "C major"],
+      ["A major", "A Dorian", "F major", "B minor"],
+      ["C♯ minor", "F minor", "E♭ minor", "B♭ minor"],
+    ],
+    [
+      { tonic: 2, mode: "dorian" } as Key,
+      ["A Dorian", "G Dorian", "C major"],
+      ["D major", "D minor", "B♭ major", "E Dorian"],
+      ["F♯ Dorian", "B♭ Dorian", "A♭ Dorian", "E♭ Dorian"],
+    ],
+  ])("follows the circle of fifths from %o", (key, ...expected) => {
+    expect(names(key)).toEqual(expected);
+  });
+
+  it("explains each key with facts", () => {
+    const [dominant] = keyOptions(C("major")).safe;
+    expect(dominant.reason).toBe("The classic lift. One note changes. The home chords share G.");
+  });
+
+  it("offers every group for every key, never the main key and never one key twice", () => {
+    for (const mode of modes)
+      for (let tonic = 0; tonic < 12; tonic++) {
+        const main = { tonic, mode };
+        const options = keyOptions(main);
+        const all = GROUPS.flatMap((group) => options[group].map((o) => keyName(o.key)));
+        for (const group of GROUPS) expect(options[group].length, `${keyName(main)} ${group}`).toBeGreaterThan(0);
+        expect(all).not.toContain(keyName(main));
+        expect(new Set(all).size).toBe(all.length);
+        if (MODE_GROUPS[0][1].includes(mode))
+          for (const { reason } of options.safe) expect(reason, keyName(main)).toMatch(/Same notes|One note changes/);
+      }
+  });
+});

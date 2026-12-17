@@ -3,6 +3,7 @@ import { PRESETS } from "./presets";
 import { DIATONIC } from "./suggest";
 import {
   type Chord,
+  DEGREE_PATTERN,
   chordName,
   chordNote,
   chordTones,
@@ -13,6 +14,9 @@ import {
   type Mode,
   MODES,
   moveDegree,
+  pitchClass,
+  reKey,
+  rootNote,
   noteName,
   type Quality,
   roman,
@@ -136,6 +140,25 @@ describe("spelling", () => {
         for (const c of preset.chords) {
           const letters = chordTones({ tonic, mode: preset.mode }, c).map((n) => n.letter);
           expect(new Set(letters).size).toBe(letters.length);
+        }
+  });
+});
+
+describe("reKey", () => {
+  it("keeps the pitch of the root and gives a valid degree in every key", () => {
+    const degrees = ["1", "b2", "2", "#2", "b3", "3", "4", "#4", "b5", "5", "#5", "b6", "6", "bb7", "b7", "7"];
+    const modes = Object.keys(MODES) as Mode[];
+    for (const degree of degrees)
+      for (const from of modes.map((mode, i) => ({
+        tonic: (i * 5) % 12,
+        mode,
+      })))
+        for (let tonic = 0; tonic < 12; tonic++) {
+          const to = { tonic, mode: modes[tonic % modes.length] };
+          const c = chord(degree, "m7");
+          const moved = reKey(c, from, to);
+          expect(moved.degree).toMatch(DEGREE_PATTERN);
+          expect(pitchClass(rootNote(to, moved))).toBe(pitchClass(rootNote(from, c)));
         }
   });
 });

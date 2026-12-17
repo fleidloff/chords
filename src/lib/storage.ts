@@ -1,17 +1,25 @@
-import { createState, MAX_CHORDS, type State, TEMPO } from "./state";
-import { type Chord, DEGREE_PATTERN, type Mode, MODES, QUALITIES, type Quality } from "./theory";
+import { createState, MAX_CHORDS, type PlacedChord, type State, TEMPO } from "./state";
+import { type Chord, DEGREE_PATTERN, type Key, type Mode, MODES, QUALITIES, type Quality } from "./theory";
 
 export const STORAGE_KEY = "chord-finder";
 const VERSION = 1;
+/** More than MAX_PARTS, so a file from a later build that allows more parts still loads. */
+const MAX_SAVED_PARTS = 16;
 
-export const emptyState = () => createState({ tonic: 0, mode: "major" }, [], { tempo: TEMPO.initial, loop: true });
+export const emptyState = () =>
+  createState([{ key: { tonic: 0, mode: "major" }, chords: [] }], { tempo: TEMPO.initial, loop: true });
 
+const plain = (chords: PlacedChord[]) => chords.map(({ degree, quality }) => ({ degree, quality }));
+
+/** The main part stays at the top level, so a song with one part is saved exactly as before parts existed. */
 export function serialize({ song, settings }: State): string {
+  const [main, ...more] = song.parts;
   return JSON.stringify({
     version: VERSION,
-    key: song.key,
-    chords: song.chords.map(({ degree, quality }) => ({ degree, quality })),
+    key: main.key,
+    chords: plain(main.chords),
     ...settings,
+    ...(more.length && { parts: more.map(({ key, chords }) => ({ key, chords: plain(chords) })) }),
   });
 }
 
@@ -25,6 +33,21 @@ const isChord = (v: unknown): v is Chord =>
   typeof v.quality === "string" &&
   Object.hasOwn(QUALITIES, v.quality);
 
+const toPart = (data: unknown): { key: Key; chords: Chord[] } | undefined => {
+  if (!isRecord(data) || !isRecord(data.key)) return undefined;
+  const { key, chords } = data;
+  if (!isIntegerIn(key.tonic, 0, 11) || typeof key.mode !== "string" || !Object.hasOwn(MODES, key.mode))
+    return undefined;
+  if (!Array.isArray(chords) || !chords.every(isChord)) return undefined;
+  return {
+    key: { tonic: key.tonic, mode: key.mode as Mode },
+    chords: chords.map((c) => ({
+      degree: c.degree,
+      quality: c.quality as Quality,
+    })),
+  };
+};
+
 /** Returns undefined when the text is not a valid saved progression. */
 export function parse(text: string): State | undefined {
   let data: unknown;
@@ -33,15 +56,12 @@ export function parse(text: string): State | undefined {
   } catch {
     return undefined;
   }
-  if (!isRecord(data) || data.version !== VERSION || !isRecord(data.key)) return undefined;
-  const { key, chords, tempo, loop } = data;
-  if (!isIntegerIn(key.tonic, 0, 11) || typeof key.mode !== "string" || !Object.hasOwn(MODES, key.mode))
-    return undefined;
-  if (!Array.isArray(chords) || chords.length > MAX_CHORDS || !chords.every(isChord)) return undefined;
+  if (!isRecord(data) || data.version !== VERSION) return undefined;
+  const { tempo, loop, parts: more = [] } = data;
   if (!isIntegerIn(tempo, TEMPO.min, TEMPO.max) || typeof loop !== "boolean") return undefined;
-  return createState(
-    { tonic: key.tonic, mode: key.mode as Mode },
-    chords.map((c) => ({ degree: c.degree, quality: c.quality as Quality })),
-    { tempo, loop },
-  );
+  if (!Array.isArray(more) || more.length >= MAX_SAVED_PARTS) return undefined;
+  const parts = [data, ...more].map(toPart);
+  if (!parts.every((p) => p !== undefined)) return undefined;
+  if (parts.reduce((total, p) => total + p.chords.length, 0) > MAX_CHORDS) return undefined;
+  return createState(parts, { tempo, loop });
 }

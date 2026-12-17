@@ -352,3 +352,9 @@ export const semitonesInKey = (c: Chord) =>
 export const fitsScale = (c: Chord, scale: number[]) => semitonesInKey(c).every((s) => scale.includes(s));
 /** Semitones from the root of a up to the root of b. */
 export const rootMotion = (a: Chord, b: Chord) => mod(degreeSize(b.degree)[1] - degreeSize(a.degree)[1], 12);
+
+/** The same chord written as a degree of another key. The pitch stays, the spelling may change. */
+export function reKey(c: Chord, from: Key, to: Key): Chord {
+  const [a, b] = [tonicNote(from), tonicNote(to)];
+  return { degree: moveDegree(c.degree, a.letter - b.letter, pitchClass(a) - pitchClass(b)), quality: c.quality };
+}

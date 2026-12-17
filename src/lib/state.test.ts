@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PRESETS } from "./presets";
 import {
+  activePart,
+  allChords,
   barShortcut,
   createState,
   type Event,
@@ -9,32 +11,41 @@ import {
   previewChoice,
   reduce,
   selectedIndex,
+  songBars,
   type State,
+  suggestionContext,
 } from "./state";
 import { emptyState, parse, serialize } from "./storage";
-import { contextFor, GROUPS, suggest } from "./suggest";
-import { type Chord, chordName } from "./theory";
+import { GROUPS, suggest } from "./suggest";
+import { type Chord, chordName, noteName } from "./theory";
 import { voiceAll } from "./voicing";
 
 const run = (state: State, ...events: Event[]) => events.reduce(reduce, state);
-const names = (s: State) => s.song.chords.map((c) => chordName(s.song.key, c));
-const add = (degree: string, quality: Chord["quality"]): Event => ({ type: "choose", chord: { degree, quality } });
+const names = (s: State) => activePart(s).chords.map((c) => chordName(activePart(s).key, c));
+const add = (degree: string, quality: Chord["quality"]): Event => ({
+  type: "choose",
+  chord: { degree, quality },
+});
 const song = () => run(emptyState(), add("2", "m9"), add("5", "13"), add("1", "maj9"));
 
 describe("previewChoice", () => {
   it("plays every suggestion exactly as the song has it after the choice", () => {
     for (const preset of PRESETS) {
-      const loaded = run(emptyState(), { type: "load", mode: preset.mode, chords: preset.chords });
-      loaded.song.chords.forEach(({ id }, index) => {
+      const loaded = run(emptyState(), {
+        type: "load",
+        mode: preset.mode,
+        chords: preset.chords,
+      });
+      activePart(loaded).chords.forEach(({ id }, index) => {
         for (const action of ["add", "swap"] as const) {
           const state = run(loaded, { type: "select", id }, { type: "action", action });
-          const groups = suggest(contextFor(state.song.key, state.song.chords, action, index));
+          const groups = suggest(suggestionContext(state, action));
           for (const { chord } of GROUPS.flatMap((group) => groups[group].slice(0, 3))) {
             const { song } = run(state, { type: "choose", chord });
             const at = action === "add" ? index + 1 : index;
             const heard = previewChoice(state, chord);
-            expect(heard[at ? 1 : 0]).toEqual(voiceAll(song.key, song.chords)[at]);
-            expect(heard).toHaveLength(1 + (at ? 1 : 0) + (song.chords[at + 1] ? 1 : 0));
+            expect(heard[at ? 1 : 0]).toEqual(voiceAll(songBars(song))[at]);
+            expect(heard).toHaveLength(1 + (at ? 1 : 0) + (allChords(song)[at + 1] ? 1 : 0));
           }
         }
       });
@@ -50,7 +61,10 @@ describe("editing", () => {
   it("adds after the selected chord, swaps, moves and deletes", () => {
     const start = song();
     expect(names(start)).toEqual(["Dm9", "G13", "Cmaj9"]);
-    const middle = run(start, { type: "select", id: start.song.chords[0].id });
+    const middle = run(start, {
+      type: "select",
+      id: activePart(start).chords[0].id,
+    });
     expect(names(run(middle, { type: "action", action: "add" }, add("b6", "13")))).toEqual([
       "Dm9",
       "A♭13",
@@ -58,10 +72,14 @@ describe("editing", () => {
       "Cmaj9",
     ]);
     expect(names(run(middle, add("4", "maj9")))).toEqual(["Fmaj9", "G13", "Cmaj9"]);
-    const moved = run(middle, { type: "move", id: start.song.chords[0].id, by: 1 });
+    const moved = run(middle, {
+      type: "move",
+      id: activePart(start).chords[0].id,
+      by: 1,
+    });
     expect(names(moved)).toEqual(["G13", "Dm9", "Cmaj9"]);
     expect(selectedIndex(moved)).toBe(1);
-    expect(names(run(moved, { type: "delete", id: start.song.chords[0].id }))).toEqual(["G13", "Cmaj9"]);
+    expect(names(run(moved, { type: "delete", id: activePart(start).chords[0].id }))).toEqual(["G13", "Cmaj9"]);
     expect(names(run(middle, { type: "repeat" }))).toEqual(["Dm9", "Dm9", "G13", "Cmaj9"]);
   });
 
@@ -76,7 +94,7 @@ describe("editing", () => {
     for (const event of [
       { type: "clear" },
       { type: "load", ...PRESETS[0] },
-      { type: "delete", id: start.song.chords[1].id },
+      { type: "delete", id: activePart(start).chords[1].id },
     ] as Event[]) {
       const changed = reduce(start, event);
       const undone = reduce(changed, { type: "undo" });
@@ -87,7 +105,7 @@ describe("editing", () => {
 
   it("goes back to the selected bar when an add is undone", () => {
     const start = run(emptyState(), { type: "load", ...PRESETS[0] });
-    const first = start.song.chords[0].id;
+    const first = activePart(start).chords[0].id;
     const added = run(start, { type: "select", id: first }, { type: "action", action: "add" }, add("6", "7b9"));
     expect(selectedIndex(added)).toBe(1);
     const undone = reduce(added, { type: "undo" });
@@ -97,7 +115,12 @@ describe("editing", () => {
 
   it("appends after the last chord, whatever is selected", () => {
     const start = song();
-    const appended = run(start, { type: "select", id: start.song.chords[0].id }, { type: "append" }, add("6", "m9"));
+    const appended = run(
+      start,
+      { type: "select", id: activePart(start).chords[0].id },
+      { type: "append" },
+      add("6", "m9"),
+    );
     expect(names(appended)).toEqual(["Dm9", "G13", "Cmaj9", "Am9"]);
   });
 
@@ -105,17 +128,22 @@ describe("editing", () => {
     const start = song();
     const result = run(
       start,
-      { type: "select", id: start.song.chords[0].id },
-      { type: "delete", id: start.song.chords[1].id },
+      { type: "select", id: activePart(start).chords[0].id },
+      { type: "delete", id: activePart(start).chords[1].id },
     );
     expect(names(result)).toEqual(["Dm9", "Cmaj9"]);
   });
 
   it("stops at the maximum length", () => {
-    const full = createState({ tonic: 0, mode: "major" }, Array(MAX_CHORDS).fill({ degree: "1", quality: "maj9" }), {
-      tempo: 90,
-      loop: true,
-    });
+    const full = createState(
+      [
+        {
+          key: { tonic: 0, mode: "major" },
+          chords: Array(MAX_CHORDS).fill({ degree: "1", quality: "maj9" }),
+        },
+      ],
+      { tempo: 90, loop: true },
+    );
     expect(reduce(full, add("2", "m9"))).toBe(full);
   });
 });
@@ -155,7 +183,7 @@ describe("storage", () => {
     for (const preset of PRESETS) {
       const state = run(emptyState(), { type: "load", ...preset });
       const restored = parse(serialize(state))!;
-      expect(restored.song.key).toEqual(state.song.key);
+      expect(activePart(restored).key).toEqual(activePart(state).key);
       expect(names(restored)).toEqual(names(state));
     }
   });
@@ -201,5 +229,152 @@ describe("storage", () => {
     ];
     expect(parse(JSON.stringify(good))).toBeDefined();
     for (const text of broken) expect(parse(text), text).toBeUndefined();
+  });
+});
+
+describe("parts", () => {
+  const Eb: Event = { type: "addPart", key: { tonic: 3, mode: "major" } };
+  const withB = () => run(song(), Eb, add("2", "m9"), add("5", "7"));
+  const partNames = (s: State) => s.song.parts.map((p) => p.chords.map((c) => chordName(p.key, c)));
+  const ids = (s: State) => allChords(s.song).map((c) => c.id);
+
+  it("adds an empty part B, makes it active, and undo and redo remove it and bring it back", () => {
+    const added = run(song(), Eb);
+    expect(added.song.parts).toHaveLength(2);
+    expect(activePart(added)).toEqual({
+      id: 2,
+      key: { tonic: 3, mode: "major" },
+      chords: [],
+    });
+    const undone = reduce(added, { type: "undo" });
+    expect(undone.song.parts).toHaveLength(1);
+    expect(activePart(undone).id).toBe(1);
+    expect(reduce(undone, { type: "redo" })).toMatchObject({
+      song: added.song,
+      partId: 2,
+    });
+    expect(reduce(added, Eb)).toBe(added);
+  });
+
+  it("edits only the active part", () => {
+    const start = withB();
+    expect(partNames(start)).toEqual([
+      ["Dm9", "G13", "Cmaj9"],
+      ["Fm9", "B♭7"],
+    ]);
+    const changed = run(start, add("1", "maj9"), {
+      type: "key",
+      key: { tonic: 5, mode: "major" },
+    });
+    expect(partNames(changed)).toEqual([
+      ["Dm9", "G13", "Cmaj9"],
+      ["Gm9", "C7", "Fmaj9"],
+    ]);
+    expect(partNames(run(start, { type: "clear" }))).toEqual([["Dm9", "G13", "Cmaj9"], []]);
+  });
+
+  it("removes part B with its chords, and undo brings back the same chords and ids", () => {
+    const start = withB();
+    const removed = run(start, { type: "removePart", id: 2 });
+    expect(partNames(removed)).toEqual([["Dm9", "G13", "Cmaj9"]]);
+    expect(activePart(removed).id).toBe(1);
+    const undone = reduce(removed, { type: "undo" });
+    expect(undone.song).toEqual(start.song);
+    expect(activePart(undone).id).toBe(2);
+    expect(run(start, { type: "removePart", id: 1 })).toBe(start);
+  });
+
+  it("keeps chord ids unique across parts after add, delete and undo", () => {
+    const start = withB();
+    const deleted = run(start, { type: "delete", id: activePart(start).chords[0].id }, add("6", "m7"));
+    const undone = run(deleted, { type: "undo" }, { type: "undo" }, add("4", "maj9"));
+    for (const s of [start, deleted, undone]) expect(new Set(ids(s)).size).toBe(ids(s).length);
+  });
+
+  it("switches to the part of a selected chord and back with the part event", () => {
+    const start = withB();
+    const first = start.song.parts[0].chords[0].id;
+    const selected = reduce(start, { type: "select", id: first });
+    expect(selected.partId).toBe(1);
+    expect(selectedIndex(selected)).toBe(0);
+    const switched = reduce(selected, { type: "part", id: 2 });
+    expect(switched).toMatchObject({
+      partId: 2,
+      action: "add",
+      selectedId: undefined,
+    });
+    expect(switched.past).toBe(selected.past);
+  });
+
+  it("counts the chord limit across all parts", () => {
+    const half = Array(MAX_CHORDS / 2).fill({ degree: "1", quality: "maj9" });
+    const full = createState(
+      [
+        { key: { tonic: 0, mode: "major" }, chords: half },
+        { key: { tonic: 3, mode: "major" }, chords: half },
+      ],
+      { tempo: 90, loop: true },
+    );
+    expect(reduce(full, add("2", "m9"))).toBe(full);
+  });
+
+  it("suggests the first chord of B after the last chord of A, at the same pitch", () => {
+    const context = suggestionContext(run(song(), Eb), "add");
+    expect(context.key).toEqual({ tonic: 3, mode: "major" });
+    expect(chordName(context.key, context.previous!)).toBe("Cmaj9");
+    const backInA = suggestionContext(run(withB(), { type: "part", id: 1 }), "add");
+    expect(chordName(backInA.key, backInA.next!)).toBe("Fm9");
+  });
+
+  it("voices each bar in the key of its part", () => {
+    const { song } = withB();
+    const voicings = voiceAll(songBars(song));
+    expect(voicings.map((v) => noteName(v.bass))).toEqual(["D", "G", "C", "F", "B♭"]);
+  });
+
+  it("saves a song with part B and loads its keys and chords", () => {
+    const start = withB();
+    const restored = parse(serialize(start))!;
+    expect(partNames(restored)).toEqual(partNames(start));
+    expect(restored.song.parts.map((p) => p.key)).toEqual(start.song.parts.map((p) => p.key));
+    expect(new Set(ids(restored)).size).toBe(5);
+  });
+});
+
+describe("storage of parts", () => {
+  const v1 = `{"version":1,"key":{"tonic":3,"mode":"dorian"},"chords":[{"degree":"1","quality":"m9"},{"degree":"4","quality":"13"}],"tempo":90,"loop":false}`;
+  const part = (tonic: number) => ({
+    key: { tonic, mode: "major" },
+    chords: [{ degree: "1", quality: "maj9" }],
+  });
+
+  it("writes a file without parts exactly as it was read", () => {
+    expect(serialize(parse(v1)!)).toBe(v1);
+    expect(serialize(run(parse(v1)!, { type: "addPart", key: { tonic: 0, mode: "major" } }, { type: "undo" }))).toBe(
+      v1,
+    );
+  });
+
+  it("loads more parts than this build can add, so a later build's file still loads", () => {
+    const data = { ...JSON.parse(v1), parts: [part(5), part(7)] };
+    expect(parse(JSON.stringify(data))?.song.parts).toHaveLength(3);
+  });
+
+  it("rejects a broken extra part and too many chords in total", () => {
+    const good = JSON.parse(v1);
+    for (const parts of [
+      "x",
+      [null],
+      [{ ...part(0), key: { tonic: 12, mode: "major" } }],
+      [{ ...part(0), chords: [{ degree: "8", quality: "m9" }] }],
+      [
+        {
+          ...part(0),
+          chords: Array(MAX_CHORDS - 1).fill({ degree: "1", quality: "m9" }),
+        },
+      ],
+      Array(16).fill(part(0)),
+    ])
+      expect(parse(JSON.stringify({ ...good, parts })), JSON.stringify(parts).slice(0, 60)).toBeUndefined();
   });
 });

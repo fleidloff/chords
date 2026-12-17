@@ -4,12 +4,13 @@ import { type Chord, chordNote, type Key, keySignature, noteName, QUALITIES, typ
 import { HIGHEST_LINE, LARGEST_STEP, LOWEST_LINE, movement, needsAccidental, staffLine, voiceAll } from "./voicing";
 
 const C: Key = { tonic: 0, mode: "major" };
+const voice = (key: Key, chords: Chord[]) => voiceAll(chords.map((chord) => ({ key, chord })));
 const names = (key: Key, chords: Chord[]) =>
-  voiceAll(key, chords).map((v) => v.notes.map((n) => noteName(n) + n.octave).join(" "));
-const last = (key: Key, ...chords: Chord[]) => voiceAll(key, chords).at(-1)!;
+  voice(key, chords).map((v) => v.notes.map((n) => noteName(n) + n.octave).join(" "));
+const last = (key: Key, ...chords: Chord[]) => voice(key, chords).at(-1)!;
 /** The last step leads back to the first bar. */
 const stepsOf = (key: Key, chords: Chord[]) => {
-  const midi = voiceAll(key, chords).map((v) => v.notes.map((n) => n.midi));
+  const midi = voice(key, chords).map((v) => v.notes.map((n) => n.midi));
   return midi.map((from, i) => {
     const to = midi[(i + 1) % midi.length];
     return movement(from, to) / Math.min(from.length, to.length);
@@ -47,8 +48,8 @@ describe("voicing", () => {
 
   it("fits one hand in every quality, root and context: within an octave, with no half step at the top", () => {
     const voicings = [
-      ...PRESETS.flatMap((p) => Array.from({ length: 12 }, (_, tonic) => voiceAll({ tonic, mode: p.mode }, p.chords))),
-      ...randomSongs(120, 60).map(({ key, chords }) => voiceAll(key, chords)),
+      ...PRESETS.flatMap((p) => Array.from({ length: 12 }, (_, tonic) => voice({ tonic, mode: p.mode }, p.chords))),
+      ...randomSongs(120, 60).map(({ key, chords }) => voice(key, chords)),
       all.map((c) => last(C, c)),
     ].flat();
     for (const { notes } of voicings) {
@@ -121,13 +122,13 @@ describe("voicing", () => {
     for (const { mode, chords } of PRESETS)
       for (let tonic = 0; tonic < 12; tonic++) {
         const key = { tonic, mode };
-        const rotated = voiceAll(key, [...chords.slice(1), chords[0]]);
-        expect([rotated.at(-1), ...rotated.slice(0, -1)]).toEqual(voiceAll(key, chords));
+        const rotated = voice(key, [...chords.slice(1), chords[0]]);
+        expect([rotated.at(-1), ...rotated.slice(0, -1)]).toEqual(voice(key, chords));
       }
   });
 
   it("handles no bars, one bar and two bars", () => {
-    expect(voiceAll(C, [])).toEqual([]);
+    expect(voice(C, [])).toEqual([]);
     expect(names(C, [{ degree: "1", quality: "maj9" }])).toEqual(["E4 B4 D5"]);
     for (const [first, second] of [all, all.toReversed()].map((list) => [list[3], list[40]]))
       for (const step of stepsOf(C, [first, second])) expect(step).toBeLessThanOrEqual(LARGEST_STEP);

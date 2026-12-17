@@ -405,6 +405,132 @@ summary {
 .shortcuts {
   margin-top: 2.5rem;
 }
+.more {
+  position: relative;
+}
+.add-part {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.segments {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 0.75rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+}
+.segments label {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.4rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.9rem;
+  cursor: pointer;
+}
+.segments label + label {
+  border-left: 1.5px solid var(--ink);
+}
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.segments b {
+  font-family: var(--hand);
+  font-weight: 400;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+.segments label:has(:checked) {
+  background: var(--ink);
+  color: var(--paper);
+}
+.segments label:has(:focus-visible) {
+  outline: 3px solid var(--pencil);
+  outline-offset: 2px;
+}
+.part-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.25rem;
+}
+.part-label p {
+  font-family: var(--hand);
+  font-size: 1.2rem;
+}
+.part-label b {
+  font-weight: 400;
+  font-size: 1.4rem;
+}
+.part-label + .staff {
+  margin-top: 0;
+}
+.staff.dimmed .notation {
+  opacity: 0.55;
+}
+
+html:has(.sheet[open]) {
+  overflow: hidden;
+}
+.sheet {
+  width: min(36rem, 100% - 2rem);
+  max-height: 85vh;
+  padding: 0 1.25rem 1.25rem;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 0 0.5rem;
+  background: var(--paper);
+  border-bottom: 1.5px solid var(--rule);
+}
+.sheet-head h2 {
+  margin: 0;
+}
+.sheet h3 {
+  margin-top: 1.25rem;
+}
+.key-name {
+  font-family: var(--hand);
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+.sheet button,
+.sheet select {
+  min-height: 2.75rem;
+}
+.sheet .suggestion-actions button {
+  min-width: 4.5rem;
+}
+.other-key {
+  margin-top: 1.25rem;
+  border-top: 1.5px solid var(--rule);
+}
+.other-key summary {
+  padding-block: 0.65rem;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -436,6 +562,22 @@ summary {
     padding-inline: 6px;
   }
 }
+@media (max-width: 40rem) {
+  .sheet {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+    border-width: 1.5px 0 0;
+    border-radius: 12px 12px 0 0;
+  }
+  .segments {
+    width: auto;
+  }
+  .segments label {
+    flex: 1;
+  }
+}
 @media (min-width: 44rem) {
   .theme {
     position: absolute;
@@ -447,6 +589,16 @@ summary {
 @media (hover: none) {
   .shortcuts {
     display: none;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 40rem) {
+  .sheet[open] {
+    animation: sheet-in 0.2s ease-out;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

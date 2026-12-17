@@ -1,22 +1,28 @@
-import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import { Player } from "@/lib/audio";
 import { type Preset } from "@/lib/presets";
-import { type Event, MAX_CHORDS, previewChoice, reduce, selectedIndex, TEMPO } from "@/lib/state";
-import { emptyState, parse, serialize, STORAGE_KEY } from "@/lib/storage";
-import { contextFor, type Group, suggest } from "@/lib/suggest";
-import { toggleTheme } from "@/lib/theme";
 import {
-  type Chord,
-  chordName,
-  degreeName,
-  type Key,
-  keyName,
-  type Mode,
-  MODE_GROUPS,
-  MODES,
-  pickerLabel,
-} from "@/lib/theory";
+  activePart,
+  allChords,
+  type Event,
+  keyPreview,
+  MAX_CHORDS,
+  MAX_PARTS,
+  partLabel,
+  previewChoice,
+  reduce,
+  selectedIndex,
+  songBars,
+  suggestionContext,
+  TEMPO,
+} from "@/lib/state";
+import { emptyState, parse, serialize, STORAGE_KEY } from "@/lib/storage";
+import { type Group, suggest } from "@/lib/suggest";
+import { toggleTheme } from "@/lib/theme";
+import { type Chord, chordName, degreeName, type Key, keyName, MODES } from "@/lib/theory";
 import { voiceAll } from "@/lib/voicing";
+import { KeyPicker } from "./KeyPicker";
+import { PartSheet } from "./PartSheet";
 import { Presets } from "./Presets";
 import { Staff } from "./Staff";
 import { Suggestions } from "./Suggestions";
@@ -56,23 +62,43 @@ export function App() {
   const presetMenu = useRef<HTMLDetailsElement>(null);
   const editor = useRef<HTMLDivElement>(null);
   const suggestionsTitle = useRef<HTMLHeadingElement>(null);
+  const sheet = useRef<HTMLDialogElement>(null);
 
-  const { song, settings, action } = state;
-  const { key, chords } = song;
+  const { song, settings, action, partId, selectedId } = state;
+  const { parts } = song;
+  const part = activePart(state);
+  const { key, chords } = part;
+  const label = partLabel(parts.indexOf(part));
+  const hasParts = parts.length > 1;
+  const inPart = hasParts ? ` in part\u00a0${label}` : "";
+  const ofPart = hasParts ? ` of part\u00a0${label}` : "";
   const selected = selectedIndex(state);
   const isEmpty = !chords.length;
-  const isFull = chords.length >= MAX_CHORDS;
+  const isFull = allChords(song).length >= MAX_CHORDS;
   const mode = isEmpty ? "add" : action;
   const atEnd = mode === "add" && selected === chords.length - 1;
   const selectedName = isEmpty ? "" : chordName(key, chords[selected]);
+  const canAddPart = parts.length < MAX_PARTS && parts[0].chords.length > 0;
 
-  const voicings = useMemo(() => voiceAll(key, chords), [key, chords]);
-  const context = useMemo(() => contextFor(key, chords, mode, selected), [key, chords, mode, selected]);
+  const bars = useMemo(() => songBars(song), [song]);
+  const voicings = useMemo(() => voiceAll(bars), [bars]);
+  const partVoicings = useMemo(
+    () =>
+      parts.map((p, i) => {
+        const start = allChords({ parts: parts.slice(0, i) }).length;
+        return voicings.slice(start, start + p.chords.length);
+      }),
+    [parts, voicings],
+  );
+  const context = useMemo(
+    () => suggestionContext({ song, partId, selectedId }, mode),
+    [song, partId, selectedId, mode],
+  );
   const groups = useMemo(() => suggest(context), [context]);
 
   useEffect(
-    () => player.update({ bars: chords.map(({ id }, i) => ({ id, voicing: voicings[i] })), ...settings }),
-    [player, chords, voicings, settings],
+    () => player.update({ bars: bars.map(({ chord }, i) => ({ id: chord.id, voicing: voicings[i] })), ...settings }),
+    [player, bars, voicings, settings],
   );
   useEffect(() => () => player.stop(), [player]);
 
@@ -95,16 +121,36 @@ export function App() {
     setNotice(message);
   };
 
-  const select = (index: number) => {
-    dispatch({ type: "select", id: chords[index].id });
-    if (playingId === undefined) player.preview([voicings[index]]);
-    else player.start(chords[index].id);
+  /** The part, its letter and the bar index of a chord, which may be in another part than the active one. */
+  const locate = (id: number) => {
+    const at = parts.findIndex((p) => p.chords.some((c) => c.id === id));
+    const owner = parts[at];
+    const index = owner.chords.findIndex((c) => c.id === id);
+    const of = hasParts ? ` of part\u00a0${partLabel(at)}` : "";
+    return { owner, index, of, name: chordName(owner.key, owner.chords[index]) };
+  };
+  const focusTitle = () =>
+    requestAnimationFrame(() => {
+      const title = suggestionsTitle.current!;
+      title.focus({ preventScroll: true });
+      if (title.getBoundingClientRect().top > window.innerHeight * 0.6 || hiddenBelow(tabs()) > 0)
+        title.scrollIntoView();
+    });
+
+  const select = (id: number) => {
+    dispatch({ type: "select", id });
+    if (playingId === undefined) player.preview([voicings[bars.findIndex((b) => b.chord.id === id)]]);
+    else player.start(id);
     focusSelected();
     requestAnimationFrame(() => {
       const distance = hiddenBelow(tabs());
-      const bar = editor.current?.querySelector(`[data-bar="${index}"]`);
+      const bar = editor.current?.querySelector(`[data-bar="${id}"]`);
       if (distance > 0 && bar && bar.getBoundingClientRect().top > distance) window.scrollBy(0, distance);
     });
+  };
+  const step = (id: number, by: -1 | 1) => {
+    const next = bars[bars.findIndex((b) => b.chord.id === id) + by];
+    if (next) select(next.chord.id);
   };
   const preview = (chord: Chord) => player.preview(previewChoice(state, chord));
   const choose = (chord: Chord) => {
@@ -112,45 +158,41 @@ export function App() {
     edit(
       { type: "choose", chord },
       mode === "add"
-        ? `${atEnd ? "Added" : "Inserted"} ${name} as bar ${selected + 2}.`
-        : `Bar ${selected + 1} is now ${name}.`,
+        ? `${atEnd ? "Added" : "Inserted"} ${name} as bar ${selected + 2}${ofPart}.`
+        : `Bar ${selected + 1}${ofPart} is now ${name}.`,
     );
     focusSelected();
   };
-  const remove = (index: number) => {
-    edit(
-      { type: "delete", id: chords[index].id },
-      `Removed ${chordName(key, chords[index])} from bar ${index + 1}. Undo brings it back.`,
-    );
+  const remove = (id: number) => {
+    const { index, name, of } = locate(id);
+    edit({ type: "delete", id }, `Removed ${name} from bar ${index + 1}${of}. Undo brings it back.`);
     focusSelected();
   };
-  const move = (index: number, by: -1 | 1) => {
-    if (!chords[index + by]) return;
-    edit(
-      { type: "move", id: chords[index].id, by },
-      `Moved ${chordName(key, chords[index])} to bar ${index + by + 1}.`,
-    );
+  const move = (id: number, by: -1 | 1) => {
+    const { owner, index, name, of } = locate(id);
+    if (!owner.chords[index + by]) return;
+    edit({ type: "move", id, by }, `Moved ${name} to bar ${index + by + 1}${of}.`);
   };
-  const moveFromKeyboard = (index: number, by: -1 | 1) => {
-    move(index, by);
+  const moveFromKeyboard = (id: number, by: -1 | 1) => {
+    move(id, by);
     focusSelected();
   };
-  const append = () => {
-    dispatch({ type: "append" });
+  const append = (id: number) => {
+    const target = parts.find((p) => p.id === id)!;
+    const letter = partLabel(parts.indexOf(target));
+    const last = target.chords.at(-1);
+    dispatch({ type: "append", partId: id });
     setNotice(
-      isEmpty ? "Choose the first chord." : `Choose the next chord after ${chordName(key, chords[chords.length - 1])}.`,
+      last
+        ? `Choose the next chord after ${chordName(target.key, last)}${hasParts ? ` in part ${letter}` : ""}.`
+        : `Choose the first chord${hasParts ? ` of part ${letter}` : ""}.`,
     );
-    requestAnimationFrame(() => {
-      const title = suggestionsTitle.current!;
-      title.focus({ preventScroll: true });
-      if (title.getBoundingClientRect().top > window.innerHeight * 0.6 || hiddenBelow(tabs()) > 0)
-        title.scrollIntoView();
-    });
+    focusTitle();
   };
   const load = (preset: Preset) => {
     edit(
       { type: "load", mode: preset.mode, chords: preset.chords },
-      `Loaded “${preset.name}” in ${keyName({ ...key, mode: preset.mode })}.${isEmpty ? "" : " Undo brings back your chords."}`,
+      `Loaded “${preset.name}” in ${keyName({ ...key, mode: preset.mode })}${inPart}.${isEmpty ? "" : " Undo brings back your chords."}`,
     );
     if (presetMenu.current) presetMenu.current.open = false;
     focusSelected();
@@ -163,7 +205,29 @@ export function App() {
         : respelled
           ? "Your chords sound the same, but some names are spelled in another way"
           : "Your chords stay the same";
-    edit({ type: "key", key: next }, `Key: ${keyName(next)}.${isEmpty ? "" : ` ${verb}.`}`);
+    edit({ type: "key", key: next }, `Key${ofPart}: ${keyName(next)}.${isEmpty ? "" : ` ${verb}.`}`);
+  };
+  const openSheet = () => {
+    const dialog = sheet.current!;
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    dialog.querySelector("h2")!.focus();
+  };
+  const addPart = (next: Key) => {
+    sheet.current!.close();
+    edit({ type: "addPart", key: next }, `Added part ${partLabel(parts.length)} in ${keyName(next)}. Undo removes it.`);
+    requestAnimationFrame(() => {
+      suggestionsTitle.current!.focus({ preventScroll: true });
+      editor.current!.querySelector(".part-label:last-of-type")!.scrollIntoView();
+    });
+  };
+  const removePart = (index: number) => {
+    const count = parts[index].chords.length;
+    edit(
+      { type: "removePart", id: parts[index].id },
+      `Removed part ${partLabel(index)}${count ? ` and its ${count === 1 ? "chord" : `${count} chords`}` : ""}. Undo brings it back.`,
+    );
+    focusSelected();
   };
   const undo = () => state.past.length && edit({ type: "undo" }, "Undone.");
   const redo = () => state.future.length && edit({ type: "redo" }, "Redone.");
@@ -205,37 +269,27 @@ export function App() {
         Light / dark
       </button>
 
+      {hasParts && (
+        <div className="segments" role="radiogroup" aria-label="Part">
+          {parts.map((p, i) => (
+            <label key={p.id}>
+              <input
+                type="radio"
+                name="part"
+                checked={p === part}
+                onChange={() => dispatch({ type: "part", id: p.id })}
+              />
+              <b>{partLabel(i)}</b> <span>{keyName(p.key)}</span>
+            </label>
+          ))}
+        </div>
+      )}
       <div className="toolbar">
-        <div className="tools" role="group" aria-label="Key">
-          <label>
-            Key{" "}
-            <select value={key.tonic} onChange={(e) => changeKey({ ...key, tonic: Number(e.target.value) })}>
-              {MODES[key.mode].tonics.map((name, tonic) => (
-                <option key={tonic} value={tonic}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <select
-            aria-label="Scale"
-            aria-describedby="scale-sound mode-hint"
-            value={key.mode}
-            onChange={(e) => changeKey({ ...key, mode: e.target.value as Mode })}
-          >
-            {MODE_GROUPS.map(([label, modes]) => (
-              <optgroup key={label} label={label}>
-                {modes.map((m) => (
-                  <option key={m} value={m}>
-                    {pickerLabel(m)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+        <div className="tools" role="group" aria-label={hasParts ? `Key of part ${label}` : "Key"}>
+          <KeyPicker value={key} onChange={changeKey} describedBy="scale-sound mode-hint" />
         </div>
         <div className="tools" role="group" aria-label="Playback">
-          <button type="button" className="play" onClick={togglePlay} disabled={isEmpty}>
+          <button type="button" className="play" onClick={togglePlay} disabled={!bars.length}>
             {playingId === undefined ? "Play" : "Stop"}
           </button>
           <label>
@@ -274,7 +328,12 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              edit({ type: "clear" }, "Cleared. Undo brings back your chords.");
+              edit(
+                { type: "clear" },
+                hasParts
+                  ? `Cleared part ${label}. Undo brings back its chords.`
+                  : "Cleared. Undo brings back your chords.",
+              );
               focusSelected();
             }}
             disabled={isEmpty}
@@ -292,19 +351,41 @@ export function App() {
       </p>
 
       <div ref={editor} tabIndex={-1} className="editor">
-        <Staff
-          chordKey={key}
-          chords={chords}
-          voicings={voicings}
-          loop={settings.loop}
-          selected={selected}
-          adding={atEnd}
-          playingId={playingId}
-          onSelect={select}
-          onMove={moveFromKeyboard}
-          onDelete={remove}
-          onAppend={append}
-        />
+        {parts.map((p, i) => (
+          <Fragment key={p.id}>
+            {hasParts && (
+              <div className="part-label">
+                <p aria-hidden="true">
+                  <b>{partLabel(i)}</b> · {keyName(p.key)}
+                </p>
+                {i > 0 && (
+                  <button type="button" className="danger" onClick={() => removePart(i)}>
+                    Remove part {partLabel(i)}
+                  </button>
+                )}
+              </div>
+            )}
+            <Staff
+              part={hasParts ? partLabel(i) : undefined}
+              first={i === 0}
+              last={i === parts.length - 1}
+              dimmed={hasParts && p !== part}
+              chordKey={p.key}
+              chords={p.chords}
+              voicings={partVoicings[i]}
+              loop={settings.loop}
+              selected={p === part ? selected : -1}
+              adding={p === part && atEnd}
+              full={isFull}
+              playingId={playingId}
+              onSelect={select}
+              onStep={step}
+              onMove={moveFromKeyboard}
+              onDelete={remove}
+              onAppend={() => append(p.id)}
+            />
+          </Fragment>
+        ))}
       </div>
 
       <p role="status" className="notice">
@@ -313,46 +394,57 @@ export function App() {
 
       {isEmpty ? (
         <section aria-labelledby="presets-title">
-          <h2 id="presets-title">Start from a progression</h2>
+          <h2 id="presets-title">Start from a progression{inPart}</h2>
           <p>Pick one of these, or press the plus to choose your first chord.</p>
           <Presets mode={key.mode} onLoad={load} />
         </section>
       ) : (
         <>
-          <div className="tools chord-tools" role="group" aria-label={`Bar ${selected + 1}`}>
-            <button type="button" className="danger" onClick={() => remove(selected)}>
+          <div className="tools chord-tools" role="group" aria-label={`Bar ${selected + 1}${ofPart}`}>
+            <button type="button" className="danger" onClick={() => remove(chords[selected].id)}>
               Remove {selectedName}
             </button>
-            <button type="button" onClick={() => move(selected, -1)} disabled={selected === 0}>
+            <button type="button" onClick={() => move(chords[selected].id, -1)} disabled={selected === 0}>
               Move left
             </button>
-            <button type="button" onClick={() => move(selected, 1)} disabled={selected === chords.length - 1}>
+            <button
+              type="button"
+              onClick={() => move(chords[selected].id, 1)}
+              disabled={selected === chords.length - 1}
+            >
               Move right
             </button>
             <button
               type="button"
               disabled={isFull}
-              onClick={() => edit({ type: "repeat" }, `Repeated ${selectedName} in bar ${selected + 2}.`)}
+              onClick={() => edit({ type: "repeat" }, `Repeated ${selectedName} in bar ${selected + 2}${ofPart}.`)}
             >
               Repeat
             </button>
           </div>
-          <details ref={presetMenu}>
-            <summary>Load another progression</summary>
-            <Presets mode={key.mode} onLoad={load} />
-          </details>
+          <div className="more">
+            <details ref={presetMenu}>
+              <summary>Load another progression</summary>
+              <Presets mode={key.mode} onLoad={load} />
+            </details>
+            {canAddPart && (
+              <button type="button" className="quiet add-part" aria-haspopup="dialog" onClick={openSheet}>
+                Add part
+              </button>
+            )}
+          </div>
         </>
       )}
 
       <section aria-labelledby="suggestions-title">
         <h2 id="suggestions-title" ref={suggestionsTitle} tabIndex={-1}>
           {isEmpty
-            ? "First chord"
+            ? `First chord${ofPart}`
             : mode === "swap"
-              ? `Swap ${selectedName} in bar ${selected + 1}`
+              ? `Swap ${selectedName} in bar ${selected + 1}${ofPart}`
               : atEnd
-                ? `Next chord after ${selectedName}`
-                : `Insert between ${selectedName} and ${chordName(key, chords[selected + 1])}`}
+                ? `Next chord after ${selectedName}${inPart}`
+                : `Insert between ${selectedName} and ${chordName(key, chords[selected + 1])}${inPart}`}
         </h2>
         {!isEmpty && (
           <fieldset className="action">
@@ -375,7 +467,10 @@ export function App() {
           </fieldset>
         )}
         {isFull && mode === "add" ? (
-          <p>The page is full with {MAX_CHORDS} bars. Delete a chord to add a new one, or swap this one.</p>
+          <p>
+            The {hasParts ? "song" : "page"} is full with {MAX_CHORDS} bars. Delete a chord to add a new one, or swap
+            this one.
+          </p>
         ) : (
           <Suggestions
             chordKey={key}
@@ -388,6 +483,17 @@ export function App() {
           />
         )}
       </section>
+
+      {canAddPart && (
+        <PartSheet
+          key={keyName(parts.at(-1)!.key)}
+          ref={sheet}
+          label={partLabel(parts.length)}
+          from={{ label: partLabel(parts.length - 1), key: parts.at(-1)!.key }}
+          onHear={(next) => player.preview(keyPreview(song, next))}
+          onUse={addPart}
+        />
+      )}
 
       <p className="hint shortcuts">
         Keyboard, on a bar: left and right arrows go to the next bar, Alt with an arrow moves the chord, Delete removes

@@ -1,20 +1,25 @@
-import { type Action } from "./suggest";
-import { type Chord, type Key, type Mode, sameChord } from "./theory";
+import { type Action, contextFor, DIATONIC } from "./suggest";
+import { type Chord, type Key, type Mode, reKey, sameChord } from "./theory";
 import { voiceAll, type Voicing } from "./voicing";
 
+/** The total across all parts. */
 export const MAX_CHORDS = 64;
+export const MAX_PARTS = 2;
 export const TEMPO = { min: 40, max: 220, initial: 120 };
 const HISTORY_LIMIT = 200;
 
 export type PlacedChord = Chord & { id: number };
-export type Song = { key: Key; chords: PlacedChord[] };
+export type Part = { id: number; key: Key; chords: PlacedChord[] };
+/** parts[0] is the main part. It is never removed. */
+export type Song = { parts: Part[] };
 export type Settings = { tempo: number; loop: boolean };
-type Snapshot = { song: Song; selectedId?: number };
+type Snapshot = { song: Song; selectedId?: number; partId: number };
 export type State = {
   song: Song;
   past: Snapshot[];
   future: Snapshot[];
   selectedId?: number;
+  partId: number;
   action: Action;
   settings: Settings;
 };
@@ -30,39 +35,76 @@ export type Event =
   | { type: "undo" }
   | { type: "redo" }
   | { type: "select"; id: number }
-  | { type: "append" }
+  | { type: "append"; partId?: number }
   | { type: "action"; action: Action }
-  | { type: "settings"; settings: Partial<Settings> };
+  | { type: "settings"; settings: Partial<Settings> }
+  | { type: "addPart"; key: Key }
+  | { type: "removePart"; id: number }
+  | { type: "part"; id: number };
 
 const place = (chords: Chord[], firstId = 1): PlacedChord[] =>
   chords.map(({ degree, quality }, i) => ({ degree, quality, id: firstId + i }));
 
-export function createState(key: Key, chords: Chord[], settings: Settings): State {
-  return { song: { key, chords: place(chords) }, past: [], future: [], action: "add", settings };
+export function createState(parts: { key: Key; chords: Chord[] }[], settings: Settings): State {
+  let firstId = 1;
+  const placed = parts.map(({ key, chords }, i) => {
+    const part = { id: i + 1, key, chords: place(chords, firstId) };
+    firstId += chords.length;
+    return part;
+  });
+  return {
+    song: { parts: placed },
+    past: [],
+    future: [],
+    partId: 1,
+    action: "add",
+    settings,
+  };
 }
 
-export function selectedIndex(state: State): number {
-  const index = state.song.chords.findIndex((c) => c.id === state.selectedId);
-  return index < 0 ? state.song.chords.length - 1 : index;
+export const partLabel = (index: number) => String.fromCharCode(65 + index);
+export const allChords = (song: Song) => song.parts.flatMap((p) => p.chords);
+/** Every bar of the song in playing order, with the key of its part. */
+export const songBars = (song: Song) =>
+  song.parts.flatMap(({ key, chords }) => chords.map((chord) => ({ key, chord })));
+
+export const activePart = ({ song, partId }: Pick<State, "song" | "partId">): Part =>
+  song.parts.find((p) => p.id === partId) ?? song.parts[0];
+
+type Position = Pick<State, "song" | "partId" | "selectedId">;
+
+export function selectedIndex(state: Position): number {
+  const { chords } = activePart(state);
+  const index = chords.findIndex((c) => c.id === state.selectedId);
+  return index < 0 ? chords.length - 1 : index;
 }
 
 export function reduce(state: State, event: Event): State {
   const { song } = state;
-  const { chords } = song;
+  const part = activePart(state);
+  const { chords } = part;
   const index = selectedIndex(state);
-  const nextId =
-    1 + Math.max(0, ...[state, ...state.past, ...state.future].flatMap((s) => s.song.chords.map((c) => c.id)));
-  const commit = (change: Partial<Song>, selectedId = state.selectedId): State => ({
+  const snapshots = [state, ...state.past, ...state.future];
+  const nextId = 1 + Math.max(0, ...snapshots.flatMap((s) => allChords(s.song).map((c) => c.id)));
+  const nextPartId = 1 + Math.max(0, ...snapshots.flatMap((s) => s.song.parts.map((p) => p.id)));
+  const isFull = allChords(song).length >= MAX_CHORDS;
+  const commitSong = (parts: Part[], selectedId = state.selectedId, partId = part.id): State => ({
     ...state,
-    song: { ...song, ...change },
-    past: [...state.past, { song, selectedId: state.selectedId }].slice(-HISTORY_LIMIT),
+    song: { parts },
+    past: [...state.past, { song, selectedId: state.selectedId, partId: part.id }].slice(-HISTORY_LIMIT),
     future: [],
     selectedId,
+    partId,
   });
+  const commit = (change: Partial<Part>, selectedId?: number, target = part) =>
+    commitSong(
+      song.parts.map((p) => (p === target ? { ...p, ...change } : p)),
+      selectedId ?? state.selectedId,
+      target.id,
+    );
   const insert = (chord: Chord) =>
-    chords.length >= MAX_CHORDS
-      ? state
-      : commit({ chords: chords.toSpliced(index + 1, 0, ...place([chord], nextId)) }, nextId);
+    isFull ? state : commit({ chords: chords.toSpliced(index + 1, 0, ...place([chord], nextId)) }, nextId);
+  const owner = (id: number) => song.parts.find((p) => p.chords.some((c) => c.id === id));
 
   switch (event.type) {
     case "choose":
@@ -72,22 +114,31 @@ export function reduce(state: State, event: Event): State {
     case "repeat":
       return chords.length ? insert(chords[index]) : state;
     case "delete": {
-      const at = chords.findIndex((c) => c.id === event.id);
-      if (at < 0) return state;
-      return commit({ chords: chords.toSpliced(at, 1) }, (chords[at + 1] ?? chords[at - 1])?.id);
+      const target = owner(event.id);
+      if (!target) return state;
+      const list = target.chords;
+      const at = list.findIndex((c) => c.id === event.id);
+      return commit({ chords: list.toSpliced(at, 1) }, (list[at + 1] ?? list[at - 1])?.id, target);
     }
     case "move": {
-      const from = chords.findIndex((c) => c.id === event.id);
-      const other = chords[from + event.by];
-      if (from < 0 || !other) return state;
-      return commit({ chords: chords.with(from + event.by, chords[from]).with(from, other) }, event.id);
+      const target = owner(event.id);
+      if (!target) return state;
+      const list = target.chords;
+      const from = list.findIndex((c) => c.id === event.id);
+      const other = list[from + event.by];
+      if (!other) return state;
+      return commit({ chords: list.with(from + event.by, list[from]).with(from, other) }, event.id, target);
     }
     case "clear":
       return chords.length ? commit({ chords: [] }) : state;
     case "load":
+      if (allChords(song).length - chords.length + event.chords.length > MAX_CHORDS) return state;
       return {
         ...commit(
-          { key: { ...song.key, mode: event.mode }, chords: place(event.chords, nextId) },
+          {
+            key: { ...part.key, mode: event.mode },
+            chords: place(event.chords, nextId),
+          },
           nextId + event.chords.length - 1,
         ),
         action: "add",
@@ -101,30 +152,93 @@ export function reduce(state: State, event: Event): State {
         ...state,
         ...previous,
         past: state.past.slice(0, -1),
-        future: [{ song, selectedId: state.selectedId }, ...state.future],
+        future: [{ song, selectedId: state.selectedId, partId: state.partId }, ...state.future],
       };
     }
     case "redo": {
       const [next, ...future] = state.future;
       if (!next) return state;
-      return { ...state, ...next, past: [...state.past, { song, selectedId: state.selectedId }], future };
+      return {
+        ...state,
+        ...next,
+        past: [...state.past, { song, selectedId: state.selectedId, partId: state.partId }],
+        future,
+      };
     }
-    case "select":
-      return { ...state, selectedId: event.id, action: "swap" };
-    case "append":
-      return { ...state, selectedId: chords.at(-1)?.id, action: "add" };
+    case "select": {
+      const target = owner(event.id);
+      return target ? { ...state, selectedId: event.id, partId: target.id, action: "swap" } : state;
+    }
+    case "append": {
+      const target = song.parts.find((p) => p.id === event.partId) ?? part;
+      return {
+        ...state,
+        partId: target.id,
+        selectedId: target.chords.at(-1)?.id,
+        action: "add",
+      };
+    }
     case "action":
       return { ...state, action: event.action };
     case "settings":
       return { ...state, settings: { ...state.settings, ...event.settings } };
+    case "addPart":
+      if (song.parts.length >= MAX_PARTS) return state;
+      return {
+        ...commitSong([...song.parts, { id: nextPartId, key: event.key, chords: [] }], undefined, nextPartId),
+        action: "add",
+      };
+    case "removePart": {
+      const at = song.parts.findIndex((p) => p.id === event.id);
+      if (at < 1) return state;
+      return {
+        ...commitSong(song.parts.toSpliced(at, 1), undefined, song.parts[at - 1].id),
+        action: "add",
+      };
+    }
+    case "part":
+      if (event.id === part.id || !song.parts.some((p) => p.id === event.id)) return state;
+      return {
+        ...state,
+        partId: event.id,
+        selectedId: undefined,
+        action: "add",
+      };
   }
 }
 
-/** The chord as it sounds after the user chooses it, between its neighbours. */
+/** The suggestion context of the active part. A neighbour across a part boundary is written in this part's key. */
+export function suggestionContext(state: Position, action: Action) {
+  const { parts } = state.song;
+  const part = activePart(state);
+  const at = parts.indexOf(part);
+  const [before, after] = [parts[at - 1], parts[at + 1]];
+  const previous = before?.chords.at(-1);
+  const next = after?.chords[0];
+  return contextFor(part.key, part.chords, action, selectedIndex(state), {
+    previous: previous && reKey(previous, before.key, part.key),
+    next: next && reKey(next, after.key, part.key),
+  });
+}
+
+/** The chord as it sounds after the user chooses it, between its neighbours, which may be in another part. */
 export function previewChoice(state: State, chord: Chord): Voicing[] {
   const after = reduce(state, { type: "choose", chord });
-  const index = selectedIndex(after);
-  return voiceAll(after.song.key, after.song.chords).slice(Math.max(0, index - 1), index + 2);
+  const bars = songBars(after.song);
+  const id = activePart(after).chords[selectedIndex(after)]?.id;
+  const index = bars.findIndex((b) => b.chord.id === id);
+  return voiceAll(bars).slice(Math.max(0, index - 1), index + 2);
+}
+
+/** How a move to another key sounds: the last chord of the song, then the V and the home chord of the new key. */
+export function keyPreview(song: Song, key: Key): Voicing[] {
+  const entries = DIATONIC[key.mode];
+  const [home, dominant] = [entries[0], entries.find(([degree]) => degree === "5") ?? entries[4]];
+  const bar = ([degree, [quality]]: (typeof entries)[number]) => ({
+    key,
+    chord: { degree, quality },
+  });
+  return voiceAll([...songBars(song).slice(-1), bar(dominant), bar(home)]);
 }
 
 /** What a key does on a focused bar. Enter keeps its native meaning: it presses the button. */

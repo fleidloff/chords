@@ -613,10 +613,21 @@ function rank(candidates: { candidate: Candidate; score: number }[]): Candidate[
   return ranked;
 }
 
-export function contextFor(key: Key, chords: Chord[], action: Action, index: number): Context {
-  return action === "add"
-    ? { key, previous: chords[index], next: chords[index + 1] }
-    : { key, previous: chords[index - 1], next: chords[index + 1], replaced: chords[index] };
+/** edges: the chords just before and after this list, already written in this key. */
+export function contextFor(
+  key: Key,
+  chords: Chord[],
+  action: Action,
+  index: number,
+  edges: { previous?: Chord; next?: Chord } = {},
+): Context {
+  const previous = action === "add" ? chords[index] : chords[index - 1];
+  return {
+    key,
+    previous: previous ?? edges.previous,
+    next: chords[index + 1] ?? edges.next,
+    ...(action === "swap" && { replaced: chords[index] }),
+  };
 }
 
 export function suggest(context: Context): Record<Group, Suggestion[]> {
@@ -661,4 +672,75 @@ export function suggest(context: Context): Record<Group, Suggestion[]> {
       reason,
     }));
   return { safe: group("safe"), colorful: group("colorful"), spicy: group("spicy") };
+}
+
+export type KeyOption = { key: Key; reason: string };
+
+const NEIGHBOUR_MODE: Record<Mode, Mode> = {
+  major: "mixolydian",
+  mixolydian: "major",
+  minor: "dorian",
+  dorian: "minor",
+  lydian: "major",
+  phrygian: "minor",
+  locrian: "phrygian",
+  harmonicMinor: "minor",
+  melodicMinor: "minor",
+  harmonicMajor: "major",
+  phrygianDominant: "phrygian",
+  lydianDominant: "mixolydian",
+};
+const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+const isMajorLike = (mode: Mode) => MODES[mode].degrees.includes("3");
+const scaleNotes = (key: Key) => MODES[key.mode].degrees.map((d) => degreeNote(key, d));
+const homeTriad = (key: Key) => [0, 2, 4].map((i) => degreeNote(key, MODES[key.mode].degrees[i]));
+
+function keyReason(from: Key, to: Key, text: string): string {
+  const old = scaleNotes(from).map(pitchClass);
+  const changed = scaleNotes(to).filter((n) => !old.includes(pitchClass(n))).length;
+  const notes = changed ? `${NUMBER_WORDS[changed]} ${changed > 1 ? "notes change" : "note changes"}.` : "Same notes.";
+  const home = homeTriad(from).map(pitchClass);
+  const shared = homeTriad(to).filter((n) => home.includes(pitchClass(n)));
+  const tones = shared.length
+    ? `The home chords share ${list(shared.map(noteName))}.`
+    : "The home chords share no note.";
+  return [text, notes, tones].filter(Boolean).join(" ");
+}
+
+/** Keys for a new part, grouped by how far the move is. Each group has options for every key. */
+export function keyOptions(main: Key): Record<Group, KeyOption[]> {
+  const { tonic, mode } = main;
+  const at = (semitones: number, m: Mode = mode): Key => ({
+    tonic: (tonic + semitones) % 12,
+    mode: m,
+  });
+  const altered = !["major", "dorian", "phrygian", "lydian", "mixolydian", "minor", "locrian"].includes(mode);
+  const relative: [Key, string] =
+    mode === "major"
+      ? [at(9, "minor"), "The relative minor."]
+      : [at(MODES[mode].signature[1], "major"), altered ? "Nearly the same notes, in major." : "The relative major."];
+  const rules: Record<Group, [Key, string][]> = {
+    safe: [[at(7), "The classic lift."], [at(5), "Softer: it moves away from home."], relative],
+    colorful: [
+      [at(0, isMajorLike(mode) ? "minor" : "major"), "Same home note, opposite mood."],
+      [at(0, NEIGHBOUR_MODE[mode]), "Same home note, another color."],
+      [isMajorLike(mode) ? at(4, "minor") : at(8, "major"), "A close relative a third away."],
+      [at(2), "Lifts the energy without a jolt."],
+    ],
+    spicy: [
+      [at(4), "A bold jump up a major third."],
+      [at(8), "A bold drop down a major third."],
+      [at(6), "As far as it goes."],
+      [at(1), "The pop key change: a big push."],
+    ],
+  };
+  const seen = [main];
+  const result = {} as Record<Group, KeyOption[]>;
+  for (const group of GROUPS)
+    result[group] = rules[group].flatMap(([key, text]) => {
+      if (seen.some((k) => k.tonic === key.tonic && k.mode === key.mode)) return [];
+      seen.push(key);
+      return [{ key, reason: keyReason(main, key, text) }];
+    });
+  return result;
 }

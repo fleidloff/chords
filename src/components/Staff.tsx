@@ -1,7 +1,7 @@
 import { Fragment, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Accidental, BarlineType, Formatter, Renderer, Stave, StaveNote, VexFlow, Voice } from "vexflow/core";
-import { barShortcut, MAX_CHORDS, type PlacedChord } from "@/lib/state";
-import { type Key, keySignature, letterName, noteName, speak, spokenName } from "@/lib/theory";
+import { barShortcut, type PlacedChord } from "@/lib/state";
+import { type Key, keyName, keySignature, letterName, noteName, speak, spokenName } from "@/lib/theory";
 import { needsAccidental, staffLine, type Voicing } from "@/lib/voicing";
 import { ChordSymbol } from "./ChordSymbol";
 
@@ -41,10 +41,11 @@ type LineProps = {
   scale: number;
   barWidth: number;
   first: boolean;
+  time: boolean;
   end: BarlineType;
 };
 
-function Line({ chordKey, voicings, width, scale, barWidth, first, end }: LineProps) {
+function Line({ chordKey, voicings, width, scale, barWidth, first, time, end }: LineProps) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = container.current!;
@@ -52,7 +53,7 @@ function Line({ chordKey, voicings, width, scale, barWidth, first, end }: LinePr
     renderer.resize(width * scale, STAFF_HEIGHT * scale);
     const context = renderer.getContext();
     context.scale(scale, scale);
-    const opening = { key: chordKey, time: first };
+    const opening = { key: chordKey, time: first && time };
     const signature = keySignature(chordKey).alts;
     if (!voicings.length)
       createStave(0, width - PLUS_WIDTH, opening)
@@ -61,7 +62,7 @@ function Line({ chordKey, voicings, width, scale, barWidth, first, end }: LinePr
         .draw();
     let x = 0;
     voicings.forEach(({ notes }, i) => {
-      const staveWidth = barWidth + (i ? 0 : openingWidth(chordKey, first));
+      const staveWidth = barWidth + (i ? 0 : openingWidth(chordKey, first && time));
       const stave = createStave(x, staveWidth - (i === voicings.length - 1 ? 1 : 0), i ? undefined : opening);
       stave
         .setEndBarType(i === voicings.length - 1 ? end : BarlineType.SINGLE)
@@ -78,26 +79,39 @@ function Line({ chordKey, voicings, width, scale, barWidth, first, end }: LinePr
       x += staveWidth;
     });
     return () => element.replaceChildren();
-  }, [chordKey, voicings, width, scale, barWidth, first, end]);
+  }, [chordKey, voicings, width, scale, barWidth, first, time, end]);
   return <div ref={container} className="notation" aria-hidden="true" />;
 }
 
 type Props = {
+  /** The part letter, only when the song has more than one part. */
+  part?: string;
+  /** The first part shows the time signature. */
+  first: boolean;
+  /** The last part ends with the repeat or end barline, the others with a double barline. */
+  last: boolean;
+  dimmed: boolean;
   adding: boolean;
+  full: boolean;
   chordKey: Key;
   chords: PlacedChord[];
   voicings: Voicing[];
   loop: boolean;
+  /** -1 when the selected bar is in another part. */
   selected: number;
   playingId?: number;
-  onSelect: (index: number) => void;
-  onMove: (index: number, by: -1 | 1) => void;
-  onDelete: (index: number) => void;
+  onSelect: (id: number) => void;
+  onStep: (id: number, by: -1 | 1) => void;
+  onMove: (id: number, by: -1 | 1) => void;
+  onDelete: (id: number) => void;
   onAppend: () => void;
 };
 
 export function Staff(props: Props) {
-  const { chordKey, chords, voicings, loop, selected, adding, playingId, onSelect, onMove, onDelete, onAppend } = props;
+  const { part, first, last: lastPart, dimmed, adding, full, chordKey, chords, voicings, loop, selected } = props;
+  const { playingId, onSelect, onStep, onMove, onDelete, onAppend } = props;
+  const ofPart = part ? ` of part ${part}` : "";
+  const finalBar = !lastPart ? BarlineType.DOUBLE : loop ? BarlineType.REPEAT_END : BarlineType.END;
   const [available, setWidth] = useState(0);
   const scale = available < PHONE.width ? PHONE.scale : 1;
   const width = Math.floor(available / scale);
@@ -107,7 +121,7 @@ export function Staff(props: Props) {
     return () => observer.disconnect();
   }, []);
 
-  const openings = useMemo(() => [openingWidth(chordKey, true), openingWidth(chordKey, false)], [chordKey]);
+  const openings = useMemo(() => [openingWidth(chordKey, first), openingWidth(chordKey, false)], [chordKey, first]);
   const perLine = Math.max(1, Math.min(MAX_BARS_PER_LINE, Math.floor((width - openings[0]) / MIN_BAR_WIDTH)));
   const lines = useMemo(
     () =>
@@ -122,17 +136,19 @@ export function Staff(props: Props) {
     const shortcut = barShortcut(event);
     if (bar === undefined || !shortcut) return;
     event.preventDefault();
-    const index = Number(bar);
-    if (shortcut === "delete") onDelete(index);
-    else if (shortcut === "left" || shortcut === "right") onMove(index, shortcut === "left" ? -1 : 1);
-    else {
-      const neighbour = index + (shortcut === "previous" ? -1 : 1);
-      if (chords[neighbour]) onSelect(neighbour);
-    }
+    const id = Number(bar);
+    if (shortcut === "delete") onDelete(id);
+    else if (shortcut === "left" || shortcut === "right") onMove(id, shortcut === "left" ? -1 : 1);
+    else onStep(id, shortcut === "previous" ? -1 : 1);
   };
 
   return (
-    <ol ref={measure} className="staff" aria-label="Progression" onKeyDown={onKeyDown}>
+    <ol
+      ref={measure}
+      className={dimmed ? "staff dimmed" : "staff"}
+      aria-label={part ? `Part ${part}, ${speak(keyName(chordKey))}` : "Progression"}
+      onKeyDown={onKeyDown}
+    >
       {width > 0 &&
         lines.map((line, l) => {
           const opening = openings[l ? 1 : 0];
@@ -149,7 +165,8 @@ export function Staff(props: Props) {
                 scale={scale}
                 barWidth={barWidth}
                 first={l === 0}
-                end={!last || !chords.length ? BarlineType.SINGLE : loop ? BarlineType.REPEAT_END : BarlineType.END}
+                time={first}
+                end={!last || !chords.length ? BarlineType.SINGLE : finalBar}
               />
               {line.map(({ notes, bass }, i) => {
                 const index = l * perLine + i;
@@ -159,15 +176,15 @@ export function Staff(props: Props) {
                   <Fragment key={chord.id}>
                     <button
                       type="button"
-                      data-bar={index}
+                      data-bar={chord.id}
                       className={chord.id === playingId ? "bar playing" : "bar"}
                       style={{
                         left: (opening + i * barWidth - (i ? 0 : BAR_PADDING)) * scale,
                         width: (barWidth + (i ? 0 : BAR_PADDING)) * scale,
                       }}
                       aria-current={index === selected}
-                      aria-label={`Bar ${index + 1}: ${spokenName(chordKey, chord)}. Staff: ${staffNotes}. Bass: ${speak(noteName(bass))}.`}
-                      onClick={() => onSelect(index)}
+                      aria-label={`${part ? `Part ${part}, bar` : "Bar"} ${index + 1}: ${spokenName(chordKey, chord)}. Staff: ${staffNotes}. Bass: ${speak(noteName(bass))}.`}
+                      onClick={() => onSelect(chord.id)}
                     >
                       <ChordSymbol chordKey={chordKey} chord={chord} />
                       <span className="bass">{noteName(bass)}</span>
@@ -176,10 +193,12 @@ export function Staff(props: Props) {
                       <button
                         type="button"
                         className="remove"
-                        style={{ left: (opening + (i + 1) * barWidth) * scale }}
-                        aria-label={`Remove ${spokenName(chordKey, chord)} from bar ${index + 1}`}
+                        style={{
+                          left: (opening + (i + 1) * barWidth) * scale,
+                        }}
+                        aria-label={`Remove ${spokenName(chordKey, chord)} from bar ${index + 1}${ofPart}`}
                         title="Remove this chord"
-                        onClick={() => onDelete(index)}
+                        onClick={() => onDelete(chord.id)}
                       >
                         ×
                       </button>
@@ -191,11 +210,14 @@ export function Staff(props: Props) {
                 <button
                   type="button"
                   className="plus"
-                  style={{ left: plusLeft * scale, width: PLUS_WIDTH * scale }}
-                  aria-label={chords.length ? "Add a chord at the end" : "Add the first chord"}
-                  title={chords.length ? "Add a chord at the end" : "Add the first chord"}
+                  style={{
+                    left: plusLeft * scale,
+                    width: PLUS_WIDTH * scale,
+                  }}
+                  aria-label={(chords.length ? "Add a chord at the end" : "Add the first chord") + ofPart}
+                  title={(chords.length ? "Add a chord at the end" : "Add the first chord") + ofPart}
                   aria-pressed={adding}
-                  disabled={chords.length >= MAX_CHORDS}
+                  disabled={full}
                   onClick={onAppend}
                 >
                   <span>+</span>

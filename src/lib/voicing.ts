@@ -89,9 +89,9 @@ const cheapest = (paths: Path[]) => paths.reduce((a, b) => (b.cost < a.cost ? b 
  * Finds the cheapest closed path through the voicings of all chords. The last chord leads back to the first one,
  * because the progression loops. So each voicing of the first chord gets its own search.
  */
-export function voiceAll(key: Key, chords: Chord[]): Voicing[] {
-  if (!chords.length) return [];
-  const bars = chords.map((chord) =>
+export function voiceAll(song: { key: Key; chord: Chord }[]): Voicing[] {
+  if (!song.length) return [];
+  const bars = song.map(({ key, chord }) =>
     placements(key, chord).map((notes) => ({ notes, midi: notes.map((n) => n.midi), shape: shapeCost(notes) })),
   );
   const leading = bars.map((bar, i) => bar.map((to) => bars.at(i - 1)!.map((from) => leadingCost(from.midi, to.midi))));
@@ -113,7 +113,7 @@ export function voiceAll(key: Key, chords: Chord[]): Voicing[] {
   });
   const options: number[] = [];
   for (let path: Path | undefined = cheapest(loops); path; path = path.previous) options.unshift(path.option);
-  return chords.map((chord, i) => ({ notes: bars[i][options[i]].notes, bass: bassNote(key, chord) }));
+  return song.map(({ key, chord }, i) => ({ notes: bars[i][options[i]].notes, bass: bassNote(key, chord) }));
 }
 
 export const needsAccidental = (n: Note, signature: number[]) => n.alt !== signature[n.letter];
