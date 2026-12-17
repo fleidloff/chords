@@ -714,13 +714,13 @@ function keyReason(from: Key, to: Key, text: string): string {
   return [text, notes, tones].join(" ");
 }
 
-/** Keys for a new part. Each key goes to the group that its number of changed notes calls for. */
+/** Keys for a new part. A key goes to the farther of its own group and the group its changed notes call for. */
 export function keyOptions(main: Key): Record<Group, KeyOption[]> {
   const { tonic, mode } = main;
   const at = (semitones: number, m: Mode = mode): Key => ({ tonic: (tonic + semitones) % 12, mode: m });
   const altered = MODE_GROUPS[1][1].includes(mode);
   const base = NEIGHBOUR_MODE[mode];
-  const candidates: [Key, string][] = [
+  const candidates: [Key, string, Group?][] = [
     [at(7), "The classic lift."],
     [at(5), "Softer: it moves away from home."],
     mode === "major"
@@ -736,17 +736,18 @@ export function keyOptions(main: Key): Record<Group, KeyOption[]> {
     [at(0, base), "Same home note, another color."],
     [isMajorLike(mode) ? at(4, "minor") : at(8, "major"), "A close relative a third away."],
     [at(2), "Lifts the energy without a jolt."],
-    [at(4), "A bold jump up a major third."],
-    [at(8), "A bold drop down a major third."],
-    [at(6), "As far as it goes."],
-    [at(1), "The pop key change: a big push."],
+    [at(4), "A bold jump up a major third.", "spicy"],
+    [at(8), "A bold drop down a major third.", "spicy"],
+    [at(6), "As far as it goes.", "spicy"],
+    [at(1), "The pop key change: a big push.", "spicy"],
   ];
   const result: Record<Group, KeyOption[]> = { safe: [], colorful: [], spicy: [] };
   const seen = [main];
-  for (const [key, text] of candidates) {
+  for (const [key, text, least = "safe"] of candidates) {
     if (seen.some((k) => k.tonic === key.tonic && k.mode === key.mode)) continue;
     seen.push(key);
-    result[tierOf(changedNotes(main, key))].push({ key, reason: keyReason(main, key, text) });
+    const tier = GROUPS[Math.max(GROUPS.indexOf(least), GROUPS.indexOf(tierOf(changedNotes(main, key))))];
+    result[tier].push({ key, reason: keyReason(main, key, text) });
   }
   return result;
 }

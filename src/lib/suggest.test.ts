@@ -355,6 +355,9 @@ describe("keys for a new part", () => {
     expect(dominant.reason).toBe("The classic lift. One note changes. The home chords share G.");
   });
 
+  const far = ["A bold jump", "A bold drop", "As far as it goes", "The pop key change"];
+  const isFar = (reason: string) => far.some((text) => reason.startsWith(text));
+
   it("offers every group for every key, sorted by changed notes, never the main key and never one key twice", () => {
     const changed = (reason: string) => {
       const word = reason.match(/(\w+) notes? changes?\./)?.[1];
@@ -372,10 +375,21 @@ describe("keys for a new part", () => {
           expect(options[group].length, `${keyName(main)} ${group}`).toBeGreaterThan(0);
           for (const { key, reason } of options[group]) {
             const [min, max] = ranges[group];
-            expect(changed(reason), `${keyName(main)} → ${keyName(key)}`).toBeGreaterThanOrEqual(min);
+            if (!isFar(reason))
+              expect(changed(reason), `${keyName(main)} → ${keyName(key)}`).toBeGreaterThanOrEqual(min);
             expect(changed(reason), `${keyName(main)} → ${keyName(key)}`).toBeLessThanOrEqual(max);
           }
         }
+      }
+  });
+
+  it("never puts a far move below Spicy", () => {
+    for (const mode of modes)
+      for (let tonic = 0; tonic < 12; tonic++) {
+        const options = keyOptions({ tonic, mode });
+        for (const group of ["safe", "colorful"] as const)
+          for (const { key, reason } of options[group]) expect(isFar(reason), keyName(key)).toBe(false);
+        expect(options.spicy.filter((o) => isFar(o.reason)).length, keyName({ tonic, mode })).toBeGreaterThan(0);
       }
   });
 });

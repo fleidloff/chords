@@ -84,6 +84,7 @@ export function App() {
   const selectedName = isEmpty ? "" : chordName(key, chords[selected]);
   const canAddPart = parts.length < MAX_PARTS && parts[0].chords.length > 0;
   const partLoop = loopsPart(state);
+  const canPlay = playedChords(state).length > 0;
 
   const bars = useMemo(() => songBars(song), [song]);
   const voicings = useMemo(() => voiceAll(bars), [bars]);
@@ -106,11 +107,8 @@ export function App() {
     const played = bars.flatMap(({ chord }, i) => (ids.has(chord.id) ? [{ id: chord.id, voicing: voicings[i] }] : []));
     return { bars: played, tempo: settings.tempo, loop: settings.loop };
   };
-  useEffect(
-    () => player.update(playback({ song, partId, settings })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- playback reads only these
-    [player, song, partId, settings, bars, voicings],
-  );
+  const syncPlayer = useEffectEvent(() => player.update(playback({ song, partId, settings })));
+  useEffect(() => syncPlayer(), [song, partId, settings, voicings]);
   useEffect(() => () => player.stop(), [player]);
 
   useEffect(() => {
@@ -261,7 +259,7 @@ export function App() {
       if (letter === "y" || event.shiftKey) redo();
       else undo();
       if (event.target instanceof HTMLElement && event.target.matches(".bar")) focusSelected();
-    } else if (event.key === " " && !isEmpty && isFreeForSpace(event.target)) {
+    } else if (event.key === " " && canPlay && isFreeForSpace(event.target)) {
       event.preventDefault();
       if (!event.repeat) togglePlay();
     }
@@ -306,7 +304,7 @@ export function App() {
           <KeyPicker value={key} onChange={changeKey} describedBy="scale-sound mode-hint" />
         </div>
         <div className="tools" role="group" aria-label="Playback">
-          <button type="button" className="play" onClick={togglePlay} disabled={!bars.length}>
+          <button type="button" className="play" onClick={togglePlay} disabled={!canPlay}>
             {playingId === undefined ? "Play" : "Stop"}
           </button>
           <label>
@@ -343,7 +341,7 @@ export function App() {
               >
                 <option value="once">Play once</option>
                 <option value="song">Loop song</option>
-                <option value="part">Loop part {label}</option>
+                <option value="part">{`Loop part\u00a0${label}`}</option>
               </select>
             </label>
           ) : (

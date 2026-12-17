@@ -202,6 +202,7 @@ export function reduce(state: State, event: Event): State {
       return {
         ...commitSong(song.parts.toSpliced(at, 1), undefined, song.parts[at - 1].id),
         action: "add",
+        settings: { ...state.settings, range: undefined },
       };
     }
     case "part":

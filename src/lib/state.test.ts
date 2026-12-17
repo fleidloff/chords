@@ -361,11 +361,16 @@ describe("repeat with parts", () => {
     expect(played(run(partLoop, { type: "select", id: 2 }))).toEqual(a);
   });
 
-  it("loops the whole song after part B is removed, and Loop part comes back with undo", () => {
+  it("forgets Loop part when part B is removed, also after undo and for a new part", () => {
     const removed = run(withB(), repeat(true, "part"), { type: "removePart", id: 2 });
-    expect(played(removed)).toEqual(a);
-    expect(played(run(removed, { type: "undo" }))).toEqual(b);
+    expect(removed.settings).toEqual({ tempo: 120, loop: true });
     expect(serialize(removed)).toBe(serialize(run(song(), repeat(true))));
+    expect(played(run(removed, { type: "undo" }))).toEqual([...a, ...b]);
+    expect(played(run(removed, Eb, add("1", "maj9")))).toEqual([...a, 6]);
+  });
+
+  it("plays nothing with Loop part on an empty part", () => {
+    expect(played(run(song(), Eb, repeat(true, "part")))).toEqual([]);
   });
 
   it("saves Loop part only while it is chosen and the song has parts", () => {
